@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Check Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">
+
+<module name="Checker">
+  <property name="severity" value="error"/>
+  <module name="TreeWalker">
+    <module name="JavadocMethod">
+      <property name="allowMissingParamTags" value="true"/>
+      <property name="allowMissingReturnTag" value="true"/>
+    </module>
+    <module name="ArrayTypeStyle"/>
+  </module>
+  <module name="RegexpHeader">
+    <property name="header" value="^/\* \(c\) \d{4}(\s*-\s*\d{4})? Andrea Aime - all rights reserved$\n^ \* This code is licensed under the GPLv3 license, available at the root$\n^ \* application directory\.$\n^ \*/$"/>
+    <property name="fileExtensions" value="java"/>
+  </module>
+</module>

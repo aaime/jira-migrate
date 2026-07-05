@@ -1,0 +1,228 @@
+/* (c) 2026 Andrea Aime - all rights reserved
+ * This code is licensed under the GPLv3 license, available at the root
+ * application directory.
+ */
+package io.github.aaime.jiramigrate.github;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import com.github.tomakehurst.wiremock.junit.WireMockRule;
+import java.nio.file.Path;
+import io.github.aaime.jiramigrate.Ledger;
+import io.github.aaime.jiramigrate.WorkDir;
+import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.model.Ticket;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class ImporterTest {
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    @Rule
+    public WireMockRule wire = new WireMockRule(0);
+
+    @Test
+    public void testImportOrderCrossRefAndIdempotency() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.fixVersions.add("2.28.0");
+        store.save(one);
+
+        Ticket two = new Ticket();
+        two.key = "GEOS-2";
+        two.summary = "second";
+        // references GEOS-1, which imports first and must relink to its GitHub issue
+        two.description = "<p>see <a href=\"" + base + "/browse/GEOS-1\">GEOS-1</a></p>";
+        store.save(two);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/milestones"))
+                .willReturn(aResponse().withStatus(201).withBody("{\"number\":7}")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
+                .willReturn(aResponse().withStatus(201).withBody("{}")));
+
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-1:"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-2:"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/22\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/22"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/43\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        Ledger ledger = new Ledger(work.migrationLedger());
+        assertEquals("42", ledger.get("GEOS-1"));
+        assertEquals("43", ledger.get("GEOS-2"));
+
+        // GEOS-2 body must have relinked GEOS-1 to its migrated GitHub issue
+        wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-2:"))
+                .withRequestBody(containing("github.com/o/r/issues/42")));
+
+        // rerun: both already in ledger, no further import submissions
+        new Importer(github, store, work, base).importAll();
+        wire.verify(2, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
+    }
+
+    // A crash after startImport recorded the status URL, but before the migration ledger was written, must not
+    // resubmit the import on restart: the pending status URL is re-polled instead, so no duplicate issue is created.
+    @Test
+    public void testRestartRepollsPendingWithoutResubmitting() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        store.save(one);
+
+        String statusUrl = base + "/repos/o/r/import/issues/11";
+        new Ledger(work.pendingImportLedger()).record("GEOS-1", statusUrl);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        assertEquals("42", new Ledger(work.migrationLedger()).get("GEOS-1"));
+        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
+    }
+
+    // A crash between startImport and recording the pending URL leaves no pending entry at all. On restart (detected
+    // because a prior ticket is already in the migration ledger) the issue is found by title, not resubmitted.
+    @Test
+    public void testRestartFindsSubmittedButUnrecordedImportByTitle() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        store.save(one);
+        Ticket two = new Ticket();
+        two.key = "GEOS-2";
+        two.summary = "second";
+        store.save(two);
+
+        // prior run imported GEOS-1, then submitted GEOS-2 and died before recording its pending URL
+        new Ledger(work.migrationLedger()).record("GEOS-1", "42");
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(get(urlPathEqualTo("/search/issues"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"items\":[{\"title\":\"GEOS-2: second\",\"number\":43}]}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        assertEquals("43", new Ledger(work.migrationLedger()).get("GEOS-2"));
+        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
+    }
+
+    // If the pending status URL has expired by restart time, fall back to finding the already-created issue by title.
+    // A decoy issue that merely references GEOS-1 in its title must be ignored: only a "GEOS-1: " prefix matches.
+    @Test
+    public void testRestartFallsBackToTitleSearchWhenStatusUrlExpired() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        store.save(one);
+
+        new Ledger(work.pendingImportLedger()).record("GEOS-1", base + "/repos/o/r/import/issues/gone");
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/gone"))
+                .willReturn(aResponse().withStatus(404)));
+        wire.stubFor(get(urlPathEqualTo("/search/issues"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"items\":["
+                                + "{\"title\":\"Regression from GEOS-1: keep old\",\"number\":99},"
+                                + "{\"title\":\"GEOS-1: first\",\"number\":42}]}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        assertEquals("42", new Ledger(work.migrationLedger()).get("GEOS-1"));
+        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
+    }
+
+    // A milestone already present on GitHub (e.g. left by a prior partial run) must not be recreated.
+    @Test
+    public void testExistingMilestoneIsNotRecreated() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.fixVersions.add("2.28.0");
+        store.save(one);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse().withStatus(200).withBody("[{\"title\":\"2.28.0\",\"number\":7}]")));
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .withQueryParam("page", equalTo("2"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
+                .willReturn(aResponse().withStatus(201).withBody("{}")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/milestones")));
+        assertTrue(new Ledger(work.migrationLedger()).done("GEOS-1"));
+    }
+}

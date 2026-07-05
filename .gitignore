@@ -1,0 +1,7 @@
+.idea
+target/
+dependency-reduced-pom.xml
+.spotless-index
+work/
+JIRA.xml
+export-users.csv

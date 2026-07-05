@@ -1,0 +1,154 @@
+# jira-migrate
+
+Migrates the GeoServer **GEOS** Jira project (`osgeo-org.atlassian.net`) to
+GitHub Issues, preserving descriptions, comments, attachments, reporters, dates,
+and cross-references. The tool exports to disk first and runs in restartable
+stages, so a large migration can stop and resume without losing work or
+re-doing it.
+
+The original Jira id is kept in every issue **title** (`GEOS-1234: summary`).
+GitHub issue numbers cannot match the GEOS ids (the number counter is shared
+with pull requests and has long moved past them), so no attempt is made to align
+them.
+
+## How it works
+
+The migration is a pipeline of stages, each writing to a work directory on disk.
+Every stage is idempotent: it records what it finished in a ledger and skips that
+work on a re-run, so a crash or a rate-limit pause is recovered by simply running
+the stage again.
+
+1. **export** - parse the Jira bulk XML export into one JSON file per ticket,
+   plus an accountid -> display name directory. Streaming, so a multi-gigabyte
+   export never loads fully into memory.
+2. **map-users** - seed `users.yml` with every Jira account and, optionally,
+   guess GitHub logins by matching display names against GitHub org members.
+   Guesses are unconfirmed; you confirm them by hand before importing.
+3. **upload-attachments** - download each attachment and re-host it as an asset
+   of a single archive GitHub release, recording the download URL.
+4. **import** - create milestones and labels, then import each ticket via the
+   GitHub Issue Import API in ascending GEOS-id order. This API suppresses
+   watcher notifications and backdates issues to their original Jira date.
+
+A `preview GEOS-1234` command prints the Markdown a ticket would produce, for
+eyeballing conversions without touching GitHub.
+
+## Requirements
+
+- Java 17+ and Maven (the build uses `mvnd`, plain `mvn` works too).
+- A Jira **bulk XML export** of the GEOS project (the "XML view" of an issue
+  search, saved to a file, e.g. `JIRA.xml`).
+- A GitHub **personal access token** with `repo` scope for the target repo.
+- For private attachments, a Jira account email and API token.
+
+## Build
+
+```
+mvn clean package
+```
+
+Produces a runnable `target/jira-migrate.jar`.
+
+Code is formatted with Palantir Java Format via Spotless (applied automatically
+on build) and the `pom.xml` is kept tidy by sortpom. Run the full quality gate -
+PMD, Error Prone and Checkstyle (which enforces the GPLv3 copyright header) -
+with:
+
+```
+mvn -Dqa clean install
+```
+
+## Configuration
+
+All configuration is through environment variables; no credentials are written
+to disk.
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `JIRA_MIGRATE_WORK` | all | work directory (default `./work`) |
+| `JIRA_BASE_URL` | export, import, preview | e.g. `https://osgeo-org.atlassian.net` |
+| `GITHUB_TOKEN` | map-users, upload, import | PAT with `repo` scope |
+| `GITHUB_OWNER` / `GITHUB_REPO` | upload, import | target repository |
+| `GITHUB_ORG` | map-users | org whose members seed login guesses |
+| `JIRA_EMAIL` / `JIRA_TOKEN` | upload-attachments | basic auth for private attachments |
+| `ATTACHMENT_RELEASE_TAG` | upload-attachments | archive release tag (default `jira-attachments`) |
+
+## Usage
+
+Always migrate into a **throwaway repository first**, inspect the result, then
+run against the real target.
+
+```bash
+export JIRA_MIGRATE_WORK=work
+export JIRA_BASE_URL=https://osgeo-org.atlassian.net
+export GITHUB_TOKEN=ghp_...
+export GITHUB_OWNER=you GITHUB_REPO=migration-test
+export GITHUB_ORG=geoserver
+export JIRA_EMAIL=you@example.org JIRA_TOKEN=...
+
+java -jar target/jira-migrate.jar export JIRA.xml
+java -jar target/jira-migrate.jar map-users
+# review work/users.yml, set confirmed: true on the logins you trust
+java -jar target/jira-migrate.jar upload-attachments
+java -jar target/jira-migrate.jar import
+
+# inspect a single ticket's conversion at any time
+java -jar target/jira-migrate.jar preview GEOS-11435
+```
+
+Interrupt any stage and re-run it: finished work is skipped via the ledgers under
+`work/ledger/`.
+
+## Work directory layout
+
+```
+work/
+  tickets/GEOS-1234.json     one file per exported ticket
+  attachments/               downloaded attachment blobs
+  accounts.json              accountid -> display name
+  users.yml                  Jira -> GitHub identity map + emails (you edit this)
+  sync-state.json            newest ticket timestamp seen
+  ledger/
+    attachments-map.json     attachment id -> hosted download URL
+    migration-ledger.json    GEOS id -> created GitHub issue number
+```
+
+## User mapping
+
+User mapping is **optional**. Run `import --skip-mentions` to migrate with plain
+Jira display names everywhere and never touch GitHub identities - useful to
+migrate first and add mentions later, once contributors have agreed to be linked.
+
+When you do want mentions: login guessing matches display names only and is never
+trusted automatically. A display name shared by two org members is left unguessed
+and flagged, since an arbitrary pick could mention the wrong person. Edit
+`work/users.yml` and set `confirmed: true` on the rows you have verified; only
+confirmed accounts become real `@mentions`. Everything else renders as the plain
+display name, so an unmapped account never pings an unrelated GitHub user.
+
+The bulk XML export carries no email, but a Jira **admin** can export one. From
+admin.atlassian.com (Directory -> Managed accounts -> Export users) you get a CSV
+with `User id`, name and `email`. Pass it to `map-users --users-csv <file>` and
+the contributor emails are folded into `work/users.yml`, turning it into a
+verification worklist: contact each person once at that address to confirm the
+match and that they want to be linked, then set `confirmed: true`. The tool never
+sends mail itself.
+
+## Field mapping
+
+- Status -> open/closed (resolved tickets and Resolved/Closed/Done statuses close
+  the issue, backdated to the resolution date).
+- Type, priority and components -> labels (`type: Bug`, `priority: High`,
+  `component: WMS`), plus any raw Jira labels.
+- fixVersion -> GitHub milestone (created up front from all versions seen).
+- Reporter, assignee, dates, resolution and the GEOS id -> a metadata footer in
+  the issue body, with a link back to the original Jira ticket.
+
+## Limitations
+
+- `sync` (incremental REST delta re-export) is not implemented yet; the tool
+  currently migrates from a bulk XML export only.
+- Only backward cross-references relink to migrated issues; a reference to a
+  not-yet-imported ticket keeps its Jira browse URL.
+- Watchers, votes, worklogs and native GitHub "linked issues" are not migrated.
+```

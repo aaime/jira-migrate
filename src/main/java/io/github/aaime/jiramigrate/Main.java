@@ -1,0 +1,200 @@
+/* (c) 2026 Andrea Aime - all rights reserved
+ * This code is licensed under the GPLv3 license, available at the root
+ * application directory.
+ */
+package io.github.aaime.jiramigrate;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.UnaryOperator;
+import io.github.aaime.jiramigrate.export.BulkXmlParser;
+import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.export.JiraDownloader;
+import io.github.aaime.jiramigrate.github.AttachmentUploader;
+import io.github.aaime.jiramigrate.github.GitHubClient;
+import io.github.aaime.jiramigrate.github.Importer;
+import io.github.aaime.jiramigrate.transform.ImportPayload;
+import io.github.aaime.jiramigrate.transform.MarkupConverter;
+import io.github.aaime.jiramigrate.transform.Transformer;
+import io.github.aaime.jiramigrate.usermap.UserMap;
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Option;
+import picocli.CommandLine.ParameterException;
+import picocli.CommandLine.Parameters;
+import picocli.CommandLine.Spec;
+
+/** CLI entry point. Subcommands run the migration in restartable stages. */
+@Command(
+        name = "jira-migrate",
+        mixinStandardHelpOptions = true,
+        version = "jira-migrate 1.0",
+        description = "Migrate the GEOS Jira project to GitHub Issues in restartable stages.",
+        subcommands = {
+            Main.Export.class,
+            Main.Sync.class,
+            Main.MapUsers.class,
+            Main.UploadAttachments.class,
+            Main.Import.class,
+            Main.Preview.class
+        })
+public class Main {
+
+    public static void main(String[] args) {
+        System.exit(new CommandLine(new Main()).execute(args));
+    }
+
+    static WorkDir workDir() {
+        return new WorkDir(Path.of(System.getenv().getOrDefault("JIRA_MIGRATE_WORK", "work")));
+    }
+
+    static String requireEnv(CommandSpec spec, String name) {
+        String v = System.getenv(name);
+        if (v == null || v.isBlank()) {
+            throw new ParameterException(spec.commandLine(), "Missing required environment variable " + name);
+        }
+        return v;
+    }
+
+    @Command(name = "export", description = "parse Jira bulk XML into the work dir")
+    static class Export implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Parameters(index = "0", paramLabel = "<bulk-xml>", description = "Jira bulk XML export file")
+        Path xml;
+
+        @Override
+        public Integer call() throws Exception {
+            String base = requireEnv(spec, "JIRA_BASE_URL");
+            ExportStore store = new ExportStore(workDir());
+            Map<String, String> accounts = new HashMap<>();
+            BulkXmlParser parser = new BulkXmlParser(base, accounts);
+            int[] count = {0};
+            parser.parse(xml, t -> {
+                store.save(t);
+                if (++count[0] % 500 == 0) System.out.println("exported " + count[0] + " tickets");
+            });
+            store.saveAccounts(accounts);
+            System.out.println("export complete: " + count[0] + " tickets, " + accounts.size() + " accounts");
+            return 0;
+        }
+    }
+
+    @Command(name = "sync", description = "pull REST deltas since last sync (not yet implemented)")
+    static class Sync implements Callable<Integer> {
+        @Override
+        public Integer call() {
+            System.out.println("not yet implemented: sync");
+            return 0;
+        }
+    }
+
+    @Command(name = "map-users", description = "seed/refresh the user mapping")
+    static class MapUsers implements Callable<Integer> {
+        @Option(
+                names = "--users-csv",
+                paramLabel = "<file>",
+                description =
+                        "Atlassian admin user export CSV; backfills contributor names (for comment-only authors) and emails")
+        Path usersCsv;
+
+        @Override
+        public Integer call() throws Exception {
+            WorkDir work = workDir();
+            ExportStore store = new ExportStore(work);
+            UserMap users = new UserMap(work.usersFile());
+            users.seed(store.loadAccounts());
+            String org = System.getenv("GITHUB_ORG");
+            String token = System.getenv("GITHUB_TOKEN");
+            if (org != null && token != null) {
+                GitHubClient gh = new GitHubClient(token, null, null);
+                users.applyGuesses(gh.orgMemberNames(org));
+                System.out.println("guessed against org members of " + org);
+            } else {
+                System.out.println("set GITHUB_ORG and GITHUB_TOKEN to auto-guess; seeded only");
+            }
+            if (usersCsv != null) {
+                System.out.println(
+                        "backfilled names/emails from " + usersCsv + " (" + users.seedFromCsv(usersCsv) + " emails)");
+            }
+            users.save();
+            System.out.println("users.yml: " + users.size() + " accounts, " + users.confirmedCount() + " confirmed");
+            return 0;
+        }
+    }
+
+    @Command(name = "upload-attachments", description = "upload blobs as release assets")
+    static class UploadAttachments implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Override
+        public Integer call() throws Exception {
+            WorkDir work = workDir();
+            GitHubClient github = new GitHubClient(
+                    requireEnv(spec, "GITHUB_TOKEN"),
+                    requireEnv(spec, "GITHUB_OWNER"),
+                    requireEnv(spec, "GITHUB_REPO"));
+            JiraDownloader downloader = new JiraDownloader(System.getenv("JIRA_EMAIL"), System.getenv("JIRA_TOKEN"));
+            Ledger ledger = new Ledger(work.attachmentsLedger());
+            String tag = System.getenv().getOrDefault("ATTACHMENT_RELEASE_TAG", "jira-attachments");
+            new AttachmentUploader(github, downloader, new ExportStore(work), work, ledger, tag).uploadAll();
+            return 0;
+        }
+    }
+
+    @Command(name = "import", description = "import tickets via the GitHub Issue Import API")
+    static class Import implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Option(
+                names = "--skip-mentions",
+                description = "use plain display names, never @mentions, so mapping is optional (e.g. before consent)")
+        boolean skipMentions;
+
+        @Override
+        public Integer call() throws Exception {
+            WorkDir work = workDir();
+            GitHubClient github = new GitHubClient(
+                    requireEnv(spec, "GITHUB_TOKEN"),
+                    requireEnv(spec, "GITHUB_OWNER"),
+                    requireEnv(spec, "GITHUB_REPO"));
+            new Importer(github, new ExportStore(work), work, requireEnv(spec, "JIRA_BASE_URL"), skipMentions)
+                    .importAll();
+            return 0;
+        }
+    }
+
+    @Command(name = "preview", description = "print the Markdown a ticket would produce, without touching GitHub")
+    static class Preview implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Parameters(index = "0", paramLabel = "<ticket-key>", description = "ticket key, e.g. GEOS-1234")
+        String key;
+
+        @Override
+        public Integer call() {
+            String base = requireEnv(spec, "JIRA_BASE_URL");
+            ExportStore store = new ExportStore(workDir());
+            UserMap users = new UserMap(workDir().usersFile());
+            users.seed(store.loadAccounts()); // in-memory, so names resolve even before map-users
+            UnaryOperator<String> display = users::displayName;
+            MarkupConverter converter = new MarkupConverter(display, id -> null, k -> null);
+            Transformer transformer = new Transformer(base, display, converter);
+            ImportPayload p = transformer.transform(store.load(key));
+            System.out.println("TITLE: " + p.issue.title);
+            System.out.println("LABELS: " + p.issue.labels);
+            System.out.println("CLOSED: " + p.issue.closed + "  MILESTONE: " + p.milestoneName);
+            System.out.println("BODY:\n" + p.issue.body);
+            System.out.println("\n--- " + p.comments.size() + " COMMENTS ---");
+            p.comments.forEach(c -> System.out.println("[" + c.createdAt + "]\n" + c.body + "\n"));
+            return 0;
+        }
+    }
+}
