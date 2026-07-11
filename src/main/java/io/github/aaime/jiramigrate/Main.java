@@ -67,20 +67,60 @@ public class Main {
         @Parameters(index = "0", paramLabel = "<bulk-xml>", description = "Jira bulk XML export file")
         Path xml;
 
+        @Option(
+                names = "--range",
+                paramLabel = "<from>/<to>",
+                description =
+                        "only export tickets with numeric id in [from,to], e.g. 1000/1100 for GEOS-1000..GEOS-1100")
+        String range;
+
         @Override
         public Integer call() throws Exception {
             String base = requireEnv(spec, "JIRA_BASE_URL");
             ExportStore store = new ExportStore(workDir());
             Map<String, String> accounts = new HashMap<>();
             BulkXmlParser parser = new BulkXmlParser(base, accounts);
+            int[] fromTo;
+            try {
+                fromTo = parseRange(range);
+            } catch (IllegalArgumentException e) {
+                throw new ParameterException(spec.commandLine(), e.getMessage());
+            }
             int[] count = {0};
+            int[] skipped = {0};
             parser.parse(xml, t -> {
+                if (!inRange(t.key, fromTo)) {
+                    skipped[0]++;
+                    return;
+                }
                 store.save(t);
                 if (++count[0] % 500 == 0) System.out.println("exported " + count[0] + " tickets");
             });
             store.saveAccounts(accounts);
-            System.out.println("export complete: " + count[0] + " tickets, " + accounts.size() + " accounts");
+            System.out.println("export complete: " + count[0] + " tickets, " + skipped[0] + " out of range, "
+                    + accounts.size() + " accounts");
             return 0;
+        }
+
+        /** Parses {@code <from>/<to>}, or null for no filter. */
+        static int[] parseRange(String range) {
+            if (range == null) return null;
+            String[] parts = range.split("/", 2);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("--range must be <from>/<to>, e.g. 1000/1100");
+            }
+            try {
+                return new int[] {Integer.parseInt(parts[0]), Integer.parseInt(parts[1])};
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("--range must be <from>/<to>, e.g. 1000/1100");
+            }
+        }
+
+        static boolean inRange(String key, int[] fromTo) {
+            if (fromTo == null) return true;
+            int dash = key.lastIndexOf('-');
+            int id = Integer.parseInt(key.substring(dash + 1));
+            return id >= fromTo[0] && id <= fromTo[1];
         }
     }
 

@@ -20,7 +20,8 @@ the stage again.
 
 1. **export** - parse the Jira bulk XML export into one JSON file per ticket,
    plus an accountid -> display name directory. Streaming, so a multi-gigabyte
-   export never loads fully into memory.
+   export never loads fully into memory. Optionally restricted to a numeric id
+   range with `--range`.
 2. **map-users** - seed `users.yml` with every Jira account and, optionally,
    guess GitHub logins by matching display names against GitHub org members.
    Guesses are unconfirmed; you confirm them by hand before importing.
@@ -28,7 +29,9 @@ the stage again.
    of a single archive GitHub release, recording the download URL.
 4. **import** - create milestones and labels, then import each ticket via the
    GitHub Issue Import API in ascending GEOS-id order. This API suppresses
-   watcher notifications and backdates issues to their original Jira date.
+   watcher notifications and backdates issues to their original Jira date. A
+   final pass relinks any cross-reference to a ticket that was not yet
+   imported when its issue or comment was created.
 
 A `preview GEOS-1234` command prints the Markdown a ticket would produce, for
 eyeballing conversions without touching GitHub.
@@ -87,6 +90,8 @@ export GITHUB_ORG=geoserver
 export JIRA_EMAIL=you@example.org JIRA_TOKEN=...
 
 java -jar target/jira-migrate.jar export JIRA.xml
+# or restrict to a numeric id range, e.g. only GEOS-1000..GEOS-1100:
+# java -jar target/jira-migrate.jar export JIRA.xml --range 1000/1100
 java -jar target/jira-migrate.jar map-users
 # review work/users.yml, set confirmed: true on the logins you trust
 java -jar target/jira-migrate.jar upload-attachments
@@ -110,7 +115,10 @@ work/
   sync-state.json            newest ticket timestamp seen
   ledger/
     attachments-map.json     attachment id -> hosted download URL
+    pending-import.json      GEOS id -> submitted import status URL, until it settles
     migration-ledger.json    GEOS id -> created GitHub issue number
+    relink-pending.json      GEOS id -> tickets whose body/comments held a forward-reference placeholder
+    relink-done.json         GEOS id -> tickets already patched by the relink pass
 ```
 
 ## User mapping
@@ -148,7 +156,9 @@ sends mail itself.
 
 - `sync` (incremental REST delta re-export) is not implemented yet; the tool
   currently migrates from a bulk XML export only.
-- Only backward cross-references relink to migrated issues; a reference to a
-  not-yet-imported ticket keeps its Jira browse URL.
 - Watchers, votes, worklogs and native GitHub "linked issues" are not migrated.
+- `export --range` is meant for the initial XML-to-JSON conversion only. Later
+  stages tolerate references to tickets outside the exported range exactly like
+  a reference to another Jira project (e.g. GEOT-): the cross-reference simply
+  keeps its Jira browse URL instead of relinking to a GitHub issue.
 ```
