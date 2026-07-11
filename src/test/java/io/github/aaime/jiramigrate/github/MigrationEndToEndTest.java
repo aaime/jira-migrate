@@ -136,6 +136,8 @@ public class MigrationEndToEndTest {
                 .willReturn(aResponse().withStatus(201).withBody("{\"id\":99}")));
         wire.stubFor(get(urlPathEqualTo("/secure/attachment/555/shot.png"))
                 .willReturn(aResponse().withStatus(200).withBody(new byte[] {1, 2, 3, 4})));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/99/assets"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/99/assets"))
                 .willReturn(aResponse()
                         .withStatus(201)

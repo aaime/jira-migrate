@@ -18,13 +18,19 @@ import static org.junit.Assert.fail;
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import java.io.IOException;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class GitHubClientTest {
 
     @Rule
     public WireMockRule wire = new WireMockRule(0);
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
 
     @Test
     public void testPollSettlesAfterPending() throws Exception {
@@ -209,5 +215,115 @@ public class GitHubClientTest {
 
         assertEquals(200, resp.statusCode());
         wire.verify(2, getRequestedFor(urlPathEqualTo("/x")));
+    }
+
+    // Reproduces a restart against a release that already has the asset from a prior run (ledger reset or lost):
+    // the existence check must find it and reuse it without ever POSTing the file again.
+    @Test
+    public void testUploadReleaseAssetReusesExistingCompleteAsset() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":42,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":5,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/42"))
+                .willReturn(aResponse().withStatus(200).withBody("hello")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/a.png", url);
+        wire.verify(
+                0,
+                com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(
+                        urlPathEqualTo("/repos/o/r/releases/1/assets"))); // no bytes ever re-sent to GitHub
+    }
+
+    // A release with more assets than fit on one page: the match sits on the second page, reached only by
+    // following the "Link: rel=next" header GitHub returns, not by guessing a page number.
+    @Test
+    public void testUploadReleaseAssetFollowsLinkHeaderPastFirstPage() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Link", "<" + base + "/repos/o/r/releases/1/assets?page=2>; rel=\"next\"")
+                        .withBody("[{\"id\":1,\"name\":\"other.png\",\"state\":\"uploaded\",\"size\":9}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .withQueryParam("page", com.github.tomakehurst.wiremock.client.WireMock.equalTo("2"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":42,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":5,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/42"))
+                .willReturn(aResponse().withStatus(200).withBody("hello")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/a.png", url);
+    }
+
+    // Same name and size, but different bytes (a collision, not a resumed upload): the MD5 mismatch must still
+    // trigger delete + replace, not a false-positive reuse.
+    @Test
+    public void testUploadReleaseAssetReplacesSameSizeDifferentContent() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello"); // 5 bytes, matches remote size but not remote content below
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":43,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":5,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/43"))
+                .willReturn(aResponse().withStatus(200).withBody("HELLO"))); // same size, different bytes
+        wire.stubFor(
+                com.github.tomakehurst.wiremock.client.WireMock.delete(urlPathEqualTo("/repos/o/r/releases/assets/43"))
+                        .willReturn(aResponse().withStatus(204)));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(201)
+                        .withBody("{\"browser_download_url\":\"https://example.org/new.png\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/new.png", url);
+    }
+
+    // A prior run's asset with a matching name but a mismatched size (e.g. a truncated upload) must not be treated
+    // as complete: it is deleted and the file is re-uploaded.
+    @Test
+    public void testUploadReleaseAssetReplacesIncompleteAsset() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":42,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":1,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(
+                com.github.tomakehurst.wiremock.client.WireMock.delete(urlPathEqualTo("/repos/o/r/releases/assets/42"))
+                        .willReturn(aResponse().withStatus(204)));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse()
+                        .withStatus(201)
+                        .withBody("{\"browser_download_url\":\"https://example.org/new.png\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/new.png", url);
     }
 }

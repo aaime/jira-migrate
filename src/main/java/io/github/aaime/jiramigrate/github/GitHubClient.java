@@ -14,8 +14,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,28 +82,56 @@ public class GitHubClient {
     }
 
     /**
-     * Uploads {@code file} as a release asset and returns its browser download URL. Tolerates a prior interrupted run:
-     * the asset name is unique per release, so GitHub answers 422 if it already exists. A complete asset (state
-     * {@code uploaded} and matching size) is reused; a partial one left by an upload that died mid-transfer is deleted
-     * and re-uploaded, so a crash never leaves a truncated blob linked from an issue.
+     * Uploads {@code file} as a release asset and returns its browser download URL. Checks for an existing asset under
+     * that name first (e.g. the ledger was reset, or the process died right after a prior upload), so a resumed run
+     * never re-sends bytes GitHub already has: an asset with identical content (MD5, since the API exposes no checksum
+     * of its own) is reused as-is; any other asset under that name is stale and is deleted and replaced.
      */
     public String uploadReleaseAsset(long releaseId, String assetName, Path file, String contentType)
             throws IOException, InterruptedException {
-        HttpResponse<String> resp = postAsset(releaseId, assetName, file, contentType);
-        if (resp.statusCode() == 422) {
-            JsonNode existing = findReleaseAsset(releaseId, assetName);
-            if (existing != null) {
-                boolean complete = "uploaded".equals(existing.path("state").asText())
-                        && existing.path("size").asLong() == Files.size(file);
-                if (complete) return existing.path("browser_download_url").asText();
-                deleteReleaseAsset(existing.path("id").asLong());
-                resp = postAsset(releaseId, assetName, file, contentType);
-            }
+        JsonNode existing = findReleaseAsset(releaseId, assetName);
+        if (existing != null) {
+            if (sameContent(existing, file))
+                return existing.path("browser_download_url").asText();
+            deleteReleaseAsset(existing.path("id").asLong());
         }
+        HttpResponse<String> resp = postAsset(releaseId, assetName, file, contentType);
         if (resp.statusCode() >= 400) {
             throw new IOException("GitHub " + resp.statusCode() + " uploading asset " + assetName + ": " + resp.body());
         }
         return Json.MAPPER.readTree(resp.body()).get("browser_download_url").asText();
+    }
+
+    private boolean sameContent(JsonNode existing, Path file) throws IOException, InterruptedException {
+        if (!"uploaded".equals(existing.path("state").asText())) return false;
+        if (existing.path("size").asLong() != Files.size(file)) return false;
+        byte[] remote = downloadAssetBytes(existing.path("id").asLong());
+        return Arrays.equals(md5(remote), md5(Files.readAllBytes(file)));
+    }
+
+    private byte[] downloadAssetBytes(long assetId) throws IOException, InterruptedException {
+        HttpRequest req = request(repoPath() + "/releases/assets/" + assetId)
+                .header("Accept", "application/octet-stream")
+                .GET()
+                .build();
+        HttpResponse<byte[]> resp;
+        try {
+            resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException e) {
+            throw new IOException("Cannot download release asset " + assetId + " for content check", e);
+        }
+        if (resp.statusCode() >= 400) {
+            throw new IOException("GitHub " + resp.statusCode() + " downloading release asset " + assetId);
+        }
+        return resp.body();
+    }
+
+    private static byte[] md5(byte[] content) {
+        try {
+            return MessageDigest.getInstance("MD5").digest(content);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // MD5 is guaranteed present on every JDK
+        }
     }
 
     private HttpResponse<String> postAsset(long releaseId, String assetName, Path file, String contentType)
@@ -113,16 +144,30 @@ public class GitHubClient {
                 .build());
     }
 
+    // Follows the "Link: rel=next" header GitHub returns, rather than assuming a fixed page/per_page contract; a
+    // release with over 100 assets otherwise silently truncates this scan to the first page.
     private JsonNode findReleaseAsset(long releaseId, String assetName) throws IOException, InterruptedException {
-        int page = 1;
-        while (true) {
-            JsonNode assets = getJson(repoPath() + "/releases/" + releaseId + "/assets?per_page=100&page=" + page);
-            if (!assets.isArray() || assets.isEmpty()) return null;
-            for (JsonNode a : assets) {
-                if (assetName.equals(a.path("name").asText())) return a;
+        String url = apiBase + repoPath() + "/releases/" + releaseId + "/assets?per_page=100";
+        while (url != null) {
+            HttpResponse<String> resp = send(request(url).GET().build());
+            JsonNode assets = Json.MAPPER.readTree(resp.body());
+            if (assets.isArray()) {
+                for (JsonNode a : assets) {
+                    if (assetName.equals(a.path("name").asText())) return a;
+                }
             }
-            page++;
+            url = nextPageUrl(resp);
         }
+        return null;
+    }
+
+    private static String nextPageUrl(HttpResponse<?> resp) {
+        return resp.headers().firstValue("Link").stream()
+                .flatMap(link -> Arrays.stream(link.split(",")))
+                .filter(part -> part.contains("rel=\"next\""))
+                .map(part -> part.substring(part.indexOf('<') + 1, part.indexOf('>')))
+                .findFirst()
+                .orElse(null);
     }
 
     private void deleteReleaseAsset(long assetId) throws IOException, InterruptedException {

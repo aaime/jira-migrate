@@ -83,12 +83,13 @@ public class AttachmentUploader {
         return type != null ? type : "application/octet-stream";
     }
 
-    // GitHub rewrites characters outside a small set in asset names; do it up front so the recorded name matches
-    // what the API actually stores. Two names differing only in disallowed characters (e.g. "a!b.png" and
-    // "a?b.png") would otherwise sanitize to the same string, so a CRC32 of the original is appended whenever a
-    // character was actually replaced.
+    // GitHub rewrites characters outside a small set in asset names, and also collapses runs of consecutive dots
+    // (observed: a name containing ".." is stored and matched for uniqueness as a single "."). Both passes below
+    // mirror that so the recorded name matches what the API actually stores and matches on lookup. Two names
+    // differing only in disallowed characters (e.g. "a!b.png" and "a?b.png") would otherwise sanitize to the same
+    // string, so a CRC32 of the original is appended whenever a character was actually replaced or collapsed.
     static String sanitize(String name) {
-        String cleaned = name.replaceAll("[^A-Za-z0-9._-]", ".");
+        String cleaned = name.replaceAll("[^A-Za-z0-9._-]", ".").replaceAll("\\.{2,}", ".");
         if (cleaned.equals(name)) return cleaned;
         CRC32 crc = new CRC32();
         crc.update(name.getBytes(StandardCharsets.UTF_8));

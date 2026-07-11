@@ -13,7 +13,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
-import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.Assert.assertEquals;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
@@ -56,6 +55,8 @@ public class AttachmentUploaderTest {
                 .willReturn(aResponse().withStatus(404)));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases"))
                 .willReturn(aResponse().withStatus(201).withBody("{\"id\":99}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/99/assets"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/99/assets"))
                 .willReturn(aResponse()
                         .withStatus(201)
@@ -76,8 +77,8 @@ public class AttachmentUploaderTest {
         wire.verify(1, getRequestedFor(urlPathEqualTo("/secure/attachment/555/shot.png")));
     }
 
-    // A prior run uploaded the asset fully but crashed before recording it: the re-upload 422s, and the complete
-    // existing asset (state uploaded, matching size) is reused rather than re-uploaded.
+    // A prior run uploaded the asset fully but crashed before recording it (e.g. the ledger was reset): the
+    // existence check finds the complete, matching asset and reuses it without re-uploading.
     @Test
     public void testReusesCompletedAssetAfterCrashBeforeRecord() throws Exception {
         String base = "http://localhost:" + wire.port();
@@ -99,13 +100,13 @@ public class AttachmentUploaderTest {
                 .willReturn(aResponse().withStatus(404)));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases"))
                 .willReturn(aResponse().withStatus(201).withBody("{\"id\":99}")));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/99/assets"))
-                .willReturn(aResponse().withStatus(422).withBody("{\"code\":\"already_exists\"}")));
         wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/99/assets"))
                 .willReturn(aResponse()
                         .withStatus(200)
                         .withBody("[{\"id\":1,\"name\":\"GEOS-1-shot.png\",\"state\":\"uploaded\",\"size\":4,"
                                 + "\"browser_download_url\":\"" + base + "/dl/GEOS-1-shot.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/1"))
+                .willReturn(aResponse().withStatus(200).withBody(new byte[] {1, 2, 3, 4})));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
         new AttachmentUploader(
@@ -121,8 +122,8 @@ public class AttachmentUploaderTest {
         wire.verify(0, deleteRequestedFor(urlPathMatching("/repos/o/r/releases/assets/.*")));
     }
 
-    // A prior upload died mid-transfer, leaving a partial asset (state not uploaded, wrong size). It must be deleted
-    // and re-uploaded, so the issue never links a truncated blob.
+    // A prior upload died mid-transfer, leaving a partial asset (state not uploaded, wrong size). The existence
+    // check must not treat it as complete: it is deleted and re-uploaded, so the issue never links a truncated blob.
     @Test
     public void testReplacesPartialAssetLeftByInterruptedUpload() throws Exception {
         String base = "http://localhost:" + wire.port();
@@ -145,15 +146,7 @@ public class AttachmentUploaderTest {
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases"))
                 .willReturn(aResponse().withStatus(201).withBody("{\"id\":99}")));
 
-        // first POST hits the leftover partial asset (422); after the delete, the retry succeeds
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/99/assets"))
-                .inScenario("partial")
-                .whenScenarioStateIs(STARTED)
-                .willReturn(aResponse().withStatus(422).withBody("{\"code\":\"already_exists\"}"))
-                .willSetStateTo("retried"));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/99/assets"))
-                .inScenario("partial")
-                .whenScenarioStateIs("retried")
                 .willReturn(aResponse()
                         .withStatus(201)
                         .withBody("{\"browser_download_url\":\"" + base + "/dl/GEOS-1-shot.png\"}")));
@@ -176,6 +169,16 @@ public class AttachmentUploaderTest {
 
         assertEquals(base + "/dl/GEOS-1-shot.png", new Ledger(work.attachmentsLedger()).get("555"));
         wire.verify(1, deleteRequestedFor(urlPathEqualTo("/repos/o/r/releases/assets/7")));
-        wire.verify(2, postRequestedFor(urlPathEqualTo("/repos/o/r/releases/99/assets")));
+        wire.verify(1, postRequestedFor(urlPathEqualTo("/repos/o/r/releases/99/assets")));
+    }
+
+    // GitHub collapses a run of consecutive dots in an asset name down to one dot, both in what it stores and in
+    // what it matches for the uniqueness check. Two disallowed characters back-to-back in the original filename (a
+    // real case: GEOS-11204's "iShot ... .png") each get replaced with a dot, so without collapsing, the computed
+    // name would drift from what GitHub actually stores and never match on a later lookup.
+    @Test
+    public void testSanitizeCollapsesConsecutiveDots() {
+        assertEquals("a.b.png-6e346544", AttachmentUploader.sanitize("a  b.png"));
+        assertEquals("a.b.png-31fbd55", AttachmentUploader.sanitize("a!!b.png"));
     }
 }
