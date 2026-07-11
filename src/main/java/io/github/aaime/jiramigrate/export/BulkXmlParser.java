@@ -164,7 +164,7 @@ public class BulkXmlParser {
         String created = attr(r, "created");
         if (created != null) a.created = date(created);
         if (a.id != null && a.filename != null) {
-            a.sourceUrl = jiraBaseUrl + "/secure/attachment/" + a.id + "/" + a.filename;
+            a.sourceUrl = jiraBaseUrl + "/secure/attachment/" + a.id + "/" + Urls.encodePathSegment(a.filename);
         }
         // attachment is an empty element; consume its END_ELEMENT
         r.getElementText();

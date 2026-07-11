@@ -67,6 +67,26 @@ public class BulkXmlParserTest {
         assertEquals("shot.png", t.attachments.get(0).filename);
     }
 
+    // A filename with a space is a real Jira XML case (GEOS-34090); the source URL must percent-encode it, or
+    // java.net.URI.create later rejects the raw space as an illegal path character.
+    @Test
+    public void testAttachmentFilenameWithSpaceIsEncodedInSourceUrl() throws Exception {
+        String xml = "<rss version=\"0.92\"><channel><item>"
+                + "<key>GEOS-1</key><summary>s</summary>"
+                + "<attachments><attachment id=\"34090\" name=\"filter chains2.jpg\" size=\"4\" author=\"acc:1\" "
+                + "created=\"Wed, 1 Jul 2026 10:05:00 +0000\"/></attachments>"
+                + "</item></channel></rss>";
+        Path file = tmp.newFile("bulk.xml").toPath();
+        Files.writeString(file, xml, StandardCharsets.UTF_8);
+
+        List<Ticket> tickets = new ArrayList<>();
+        new BulkXmlParser("https://jira.example", new HashMap<>()).parse(file, tickets::add);
+
+        assertEquals(
+                "https://jira.example/secure/attachment/34090/filter%20chains2.jpg",
+                tickets.get(0).attachments.get(0).sourceUrl);
+    }
+
     // A customfield can nest a child element that happens to share a tracked name (e.g. a <label> under
     // <customfieldvalues>); it must not be mistaken for a real top-level label.
     @Test
