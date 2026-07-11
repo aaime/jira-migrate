@@ -5,14 +5,21 @@
 package io.github.aaime.jiramigrate.github;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import io.github.aaime.jiramigrate.Concurrency;
 import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
@@ -24,12 +31,20 @@ import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
 
 /**
- * Drives the GitHub Issue Import API over every exported ticket in ascending GEOS-id order, so backward
- * cross-references resolve to already-imported issues. Milestones and labels are created up front; each issue is
- * imported and its resulting number recorded in the migration ledger, which makes the whole pass idempotent and
- * restartable.
+ * Drives the GitHub Issue Import API over every exported ticket, recording each issue's resulting number in the
+ * migration ledger, which makes the whole pass idempotent and restartable. Milestones and labels are created up front
+ * (sequentially; the resulting map is read-only for the rest of the run).
+ *
+ * <p>Imports run on a small fixed thread pool: a cross-reference to a ticket not yet imported - whether it is a genuine
+ * forward reference or simply a sibling still in flight on another thread - renders with a relink placeholder and is
+ * patched by the second pass, which runs only after every import has finished. So import order carries no correctness
+ * dependency; nothing here needs a dependency graph.
  */
 public class Importer {
+
+    // Package-private so tests that assert on strict submission order (WireMock scenario state machines) can force
+    // one ticket at a time; production always runs the default.
+    int concurrency = 6;
 
     // Reserved TLD (RFC 2606): can never collide with a real link, and reads as obviously broken if one ever leaks.
     private static final String RELINK_HOST = "https://relink.invalid/";
@@ -78,17 +93,34 @@ public class Importer {
         // A prior run left progress: an import may have been submitted but died before its pending URL was recorded, so
         // before resubmitting we look for an already-created issue by title. On a clean first run this never fires.
         boolean resuming = !migrationLedger.isEmpty() || !pendingLedger.isEmpty();
-        int done = 0;
+        List<Ticket> pending = new ArrayList<>();
         int skipped = 0;
         for (String key : store.keys()) {
             if (migrationLedger.done(key)) {
                 skipped++;
                 continue;
             }
-            importOne(store.load(key), milestones, resuming);
-            if (++done % 100 == 0) System.out.println("imported " + done + " issues");
+            pending.add(store.load(key));
         }
-        System.out.println("import done: " + done + " imported, " + skipped + " skipped");
+
+        AtomicInteger done = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(concurrency);
+        try {
+            List<Future<Void>> futures = new ArrayList<>();
+            for (Ticket t : pending) {
+                futures.add(pool.submit(() -> {
+                    importOne(t, milestones, resuming);
+                    int count = done.incrementAndGet();
+                    if (count % 100 == 0) System.out.println("imported " + count + " issues");
+                    return null;
+                }));
+            }
+            Concurrency.awaitAll(futures);
+        } finally {
+            pool.shutdown();
+        }
+
+        System.out.println("import done: " + done.get() + " imported, " + skipped + " skipped");
         relinkForwardRefs();
     }
 

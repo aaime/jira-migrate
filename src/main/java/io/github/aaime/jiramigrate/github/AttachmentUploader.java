@@ -12,12 +12,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
+import io.github.aaime.jiramigrate.Concurrency;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.export.ExportStore;
@@ -94,7 +94,7 @@ public class AttachmentUploader {
                     return null;
                 }));
             }
-            awaitAll(futures);
+            Concurrency.awaitAll(futures);
         } finally {
             pool.shutdown();
         }
@@ -102,21 +102,6 @@ public class AttachmentUploader {
         System.out.println("attachments done: " + uploaded.get() + " uploaded, " + skipped + " skipped");
         System.out.println("downloaded attachments kept at " + work.attachmentsDir() + " for restart safety; "
                 + "delete manually once the migration is final");
-    }
-
-    // Surfaces the first real failure with its original type, cancelling the rest so one broken attachment does not
-    // let the whole pool run to completion silently swallowing sibling errors.
-    private static void awaitAll(List<Future<Void>> futures) throws IOException, InterruptedException {
-        try {
-            for (Future<Void> f : futures) f.get();
-        } catch (ExecutionException e) {
-            futures.forEach(f -> f.cancel(true));
-            Throwable cause = e.getCause();
-            if (cause instanceof IOException io) throw io;
-            if (cause instanceof InterruptedException ie) throw ie;
-            if (cause instanceof RuntimeException re) throw re;
-            throw new IOException("Attachment upload failed", cause);
-        }
     }
 
     private void uploadOne(long releaseId, String ticketKey, Ticket.Attachment a, String assetName)

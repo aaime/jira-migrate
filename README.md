@@ -37,10 +37,12 @@ the stage again.
    grouped up front and always uploaded on the same thread, so they can never
    race each other.
 4. **import** - create milestones and labels, then import each ticket via the
-   GitHub Issue Import API in ascending GEOS-id order. This API suppresses
-   watcher notifications and backdates issues to their original Jira date. A
-   final pass relinks any cross-reference to a ticket that was not yet
-   imported when its issue or comment was created.
+   GitHub Issue Import API. This API suppresses watcher notifications and
+   backdates issues to their original Jira date. Runs 6 imports concurrently;
+   import order carries no correctness dependency, since a cross-reference to
+   a ticket not yet imported (a genuine forward reference, or simply a sibling
+   still in flight) always renders with a placeholder that a final pass
+   relinks once every ticket has been imported.
 
 A `preview GEOS-1234` command prints the Markdown a ticket would produce, for
 eyeballing conversions without touching GitHub.

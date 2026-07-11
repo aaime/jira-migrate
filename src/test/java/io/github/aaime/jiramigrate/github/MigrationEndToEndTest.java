@@ -89,7 +89,7 @@ public class MigrationEndToEndTest {
         assertEquals(base + "/dl/GEOS-1-shot.png", new Ledger(work.attachmentsLedger()).get("555"));
 
         // import: milestones/labels up front, then each issue in ascending GEOS-id order
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         Ledger migration = new Ledger(work.migrationLedger());
         assertEquals("42", migration.get("GEOS-1"));
@@ -117,8 +117,16 @@ public class MigrationEndToEndTest {
         assertThat(body2, containsString("Bob Smith"));
 
         // rerun is idempotent: both already in the ledger, no further imports submitted
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
         wire.verify(2, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
+    }
+
+    // Forces one ticket at a time: assertions here rely on the exact ascending submission order that concurrency
+    // would make nondeterministic.
+    private static Importer newImporter(GitHubClient github, ExportStore store, WorkDir work, String base) {
+        Importer importer = new Importer(github, store, work, base);
+        importer.concurrency = 1;
+        return importer;
     }
 
     private static JsonNode payloadTitled(List<LoggedRequest> imports, String titlePrefix) throws Exception {

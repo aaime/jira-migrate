@@ -79,7 +79,7 @@ public class ImporterTest {
                         .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/43\"}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         Ledger ledger = new Ledger(work.migrationLedger());
         assertEquals("42", ledger.get("GEOS-1"));
@@ -91,7 +91,7 @@ public class ImporterTest {
                 .withRequestBody(containing("github.com/o/r/issues/42")));
 
         // rerun: both already in ledger, no further import submissions
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
         wire.verify(2, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
     }
 
@@ -119,7 +119,7 @@ public class ImporterTest {
                         .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         assertEquals("42", new Ledger(work.migrationLedger()).get("GEOS-1"));
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
@@ -153,7 +153,7 @@ public class ImporterTest {
                         .withBody("{\"items\":[{\"title\":\"GEOS-2: second\",\"number\":43}]}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         assertEquals("43", new Ledger(work.migrationLedger()).get("GEOS-2"));
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
@@ -186,7 +186,7 @@ public class ImporterTest {
                                 + "{\"title\":\"GEOS-1: first\",\"number\":42}]}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         assertEquals("42", new Ledger(work.migrationLedger()).get("GEOS-1"));
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
@@ -222,7 +222,7 @@ public class ImporterTest {
                         .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/milestones")));
         assertTrue(new Ledger(work.migrationLedger()).done("GEOS-1"));
@@ -288,7 +288,7 @@ public class ImporterTest {
                 .willReturn(aResponse().withStatus(200).withBody("{}")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        new Importer(github, store, work, base).importAll();
+        newImporter(github, store, work, base).importAll();
 
         // GEOS-1 was submitted before GEOS-2 existed, so it must have carried the relink placeholder, not a dead link
         wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
@@ -299,5 +299,13 @@ public class ImporterTest {
                 .withRequestBody(containing("github.com/o/r/issues/43")));
         wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/comments/501"))
                 .withRequestBody(containing("github.com/o/r/issues/43")));
+    }
+
+    // Forces one ticket at a time: assertions here rely on the exact ascending submission order that concurrency
+    // would make nondeterministic.
+    private static Importer newImporter(GitHubClient github, ExportStore store, WorkDir work, String base) {
+        Importer importer = new Importer(github, store, work, base);
+        importer.concurrency = 1;
+        return importer;
     }
 }
