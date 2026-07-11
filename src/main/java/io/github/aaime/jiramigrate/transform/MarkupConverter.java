@@ -5,6 +5,8 @@
 package io.github.aaime.jiramigrate.transform;
 
 import com.vladsch.flexmark.html2md.converter.FlexmarkHtmlConverter;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,5 +102,16 @@ public class MarkupConverter {
             String url = issueRefResolver.apply(m.group(1));
             if (url != null) a.attr("href", url);
         }
+    }
+
+    /** Every issue key (e.g. {@code GEOS-1234}) linked from {@code html}, so a caller can detect forward references. */
+    public static Set<String> referencedKeys(String html) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (html == null || html.isBlank()) return keys;
+        for (Element a : Jsoup.parseBodyFragment(html).select("a[href]")) {
+            Matcher m = BROWSE_KEY.matcher(a.attr("href"));
+            if (m.find()) keys.add(m.group(1));
+        }
+        return keys;
     }
 }

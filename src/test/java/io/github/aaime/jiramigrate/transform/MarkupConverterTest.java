@@ -8,8 +8,10 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import org.junit.Test;
 
@@ -81,5 +83,18 @@ public class MarkupConverterTest {
         MarkupConverter c = new MarkupConverter(noop, noop, noop);
         assertEquals("", c.toMarkdown(null));
         assertEquals("", c.toMarkdown("   "));
+    }
+
+    @Test
+    public void testReferencedKeysExtractsBrowseLinksOnly() {
+        String html = "<p>see <a href=\"https://jira/browse/GEOS-100\">a</a> and "
+                + "<a href=\"https://jira/browse/GEOT-5\">b</a> and <a href=\"https://other\">c</a></p>";
+        assertEquals(Set.of("GEOS-100", "GEOT-5"), MarkupConverter.referencedKeys(html));
+    }
+
+    @Test
+    public void testReferencedKeysOnBlankIsEmpty() {
+        assertTrue(MarkupConverter.referencedKeys(null).isEmpty());
+        assertTrue(MarkupConverter.referencedKeys("  ").isEmpty());
     }
 }

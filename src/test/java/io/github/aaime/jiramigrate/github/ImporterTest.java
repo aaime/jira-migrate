@@ -8,6 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.patch;
+import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -224,5 +226,78 @@ public class ImporterTest {
 
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/milestones")));
         assertTrue(new Ledger(work.migrationLedger()).done("GEOS-1"));
+    }
+
+    // GEOS-1 references GEOS-2, a higher (not-yet-imported) id: it must render with the relink placeholder, then the
+    // second pass patches both the issue body and a comment once GEOS-2 exists.
+    @Test
+    public void testForwardReferenceIsRelinkedAfterTargetImports() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.description = "<p>see <a href=\"" + base + "/browse/GEOS-2\">GEOS-2</a></p>";
+        Ticket.Comment comment = new Ticket.Comment();
+        comment.body = "<p>also see <a href=\"" + base + "/browse/GEOS-2\">GEOS-2</a></p>";
+        one.comments.add(comment);
+        store.save(one);
+
+        Ticket two = new Ticket();
+        two.key = "GEOS-2";
+        two.summary = "second";
+        store.save(two);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-1:"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-2:"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/22\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/22"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/43\"}")));
+
+        // relink second pass: GEOS-1 (issue 42) body and one comment both still carry the placeholder
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/42"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"body\":\"see https://relink.invalid/GEOS-2 for details\"}")));
+        wire.stubFor(get(urlPathMatching("/repos/o/r/issues/42/comments.*"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":501,\"body\":\"also https://relink.invalid/GEOS-2\"}]")));
+        wire.stubFor(get(urlPathMatching("/repos/o/r/issues/42/comments.*"))
+                .withQueryParam("page", equalTo("2"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(patch(urlPathEqualTo("/repos/o/r/issues/42"))
+                .willReturn(aResponse().withStatus(200).withBody("{}")));
+        wire.stubFor(patch(urlPathEqualTo("/repos/o/r/issues/comments/501"))
+                .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        new Importer(github, store, work, base).importAll();
+
+        // GEOS-1 was submitted before GEOS-2 existed, so it must have carried the relink placeholder, not a dead link
+        wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-1:"))
+                .withRequestBody(containing("relink.invalid/GEOS-2")));
+
+        wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/42"))
+                .withRequestBody(containing("github.com/o/r/issues/43")));
+        wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/comments/501"))
+                .withRequestBody(containing("github.com/o/r/issues/43")));
     }
 }

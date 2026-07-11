@@ -6,10 +6,13 @@ package io.github.aaime.jiramigrate.github;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
@@ -28,11 +31,19 @@ import io.github.aaime.jiramigrate.usermap.UserMap;
  */
 public class Importer {
 
+    // Reserved TLD (RFC 2606): can never collide with a real link, and reads as obviously broken if one ever leaks.
+    private static final String RELINK_HOST = "https://relink.invalid/";
+    private static final Pattern RELINK_TOKEN = Pattern.compile(Pattern.quote(RELINK_HOST) + "([A-Z]+-\\d+)");
+
     private final GitHubClient github;
     private final ExportStore store;
     private final Ledger migrationLedger;
     private final Ledger pendingLedger;
+    private final Ledger relinkLedger;
+    private final Ledger relinkDoneLedger;
     private final Transformer transformer;
+    private final Set<String> exportKeys;
+    private final String jiraBrowseBase;
 
     public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl) {
         this(github, store, work, jiraBaseUrl, false);
@@ -47,6 +58,10 @@ public class Importer {
         this.store = store;
         this.migrationLedger = new Ledger(work.migrationLedger());
         this.pendingLedger = new Ledger(work.pendingImportLedger());
+        this.relinkLedger = new Ledger(work.relinkLedger());
+        this.relinkDoneLedger = new Ledger(work.relinkDoneLedger());
+        this.exportKeys = new HashSet<>(store.keys());
+        this.jiraBrowseBase = jiraBaseUrl;
 
         UserMap users = new UserMap(work.usersFile());
         users.seed(store.loadAccounts());
@@ -74,19 +89,21 @@ public class Importer {
             if (++done % 100 == 0) System.out.println("imported " + done + " issues");
         }
         System.out.println("import done: " + done + " imported, " + skipped + " skipped");
+        relinkForwardRefs();
     }
 
     private void importOne(Ticket t, Map<String, Integer> milestones, boolean resuming)
             throws IOException, InterruptedException {
         String statusUrl = pendingLedger.get(t.key);
-        if (statusUrl == null) {
-            if (resuming) {
-                int existing = github.findIssueByTitlePrefix(t.key);
-                if (existing >= 0) {
-                    migrationLedger.record(t.key, String.valueOf(existing));
-                    return;
-                }
+        if (statusUrl == null && resuming) {
+            int existing = github.findIssueByTitlePrefix(t.key);
+            if (existing >= 0) {
+                migrationLedger.record(t.key, String.valueOf(existing));
+                if (hasForwardReference(t)) relinkLedger.record(t.key, "");
+                return;
             }
+        }
+        if (statusUrl == null) {
             ImportPayload payload = transformer.transform(t);
             if (payload.milestoneName != null) {
                 payload.issue.milestone = milestones.get(payload.milestoneName);
@@ -96,6 +113,24 @@ public class Importer {
             pendingLedger.record(t.key, statusUrl);
         }
         migrationLedger.record(t.key, String.valueOf(resolveNumber(t.key, statusUrl)));
+        if (hasForwardReference(t)) relinkLedger.record(t.key, "");
+    }
+
+    // A forward reference is one to a ticket that is part of this export but was not yet imported when t was
+    // transformed; it rendered with the relink placeholder and needs the second pass.
+    private boolean hasForwardReference(Ticket t) {
+        if (referencesPlaceholder(t.description)) return true;
+        for (Ticket.Comment c : t.comments) {
+            if (referencesPlaceholder(c.body)) return true;
+        }
+        return false;
+    }
+
+    private boolean referencesPlaceholder(String html) {
+        for (String key : MarkupConverter.referencedKeys(html)) {
+            if (exportKeys.contains(key) && !migrationLedger.done(key)) return true;
+        }
+        return false;
     }
 
     // Poll the import; if the status URL has expired since a prior run, find the already-created issue by title.
@@ -109,10 +144,53 @@ public class Importer {
         }
     }
 
-    // Live cross-reference target: only issues already recorded this run can link.
+    // Live cross-reference target: an already-imported issue links directly. A forward reference (to a ticket in
+    // this export not yet imported) gets a placeholder that the second pass replaces once every ticket is done;
+    // a reference to something outside this export (e.g. a GEOT- ticket) is left as its Jira browse link.
     private String migratedIssueUrl(String key) {
-        if (!migrationLedger.done(key)) return null;
-        return "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + migrationLedger.get(key);
+        if (migrationLedger.done(key)) return issueUrl(migrationLedger.get(key));
+        if (exportKeys.contains(key)) return RELINK_HOST + key;
+        return null;
+    }
+
+    private String issueUrl(String number) {
+        return "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + number;
+    }
+
+    // Second pass: every ticket that rendered with a relink placeholder gets its issue body and comments patched
+    // now that the whole export has been imported and every reference resolves. PATCH is idempotent, so a crash
+    // here just re-patches the same content on restart; relinkDoneLedger only avoids the redundant calls.
+    private void relinkForwardRefs() throws IOException, InterruptedException {
+        int patched = 0;
+        for (String key : store.keys()) {
+            if (!relinkLedger.done(key) || relinkDoneLedger.done(key)) continue;
+            int number = Integer.parseInt(migrationLedger.get(key));
+            String body = github.getIssueBody(number);
+            String relinked = relinkText(body);
+            if (!relinked.equals(body)) github.updateIssueBody(number, relinked);
+            for (GitHubClient.IssueComment c : github.listIssueComments(number)) {
+                String relinkedComment = relinkText(c.body());
+                if (!relinkedComment.equals(c.body())) github.updateComment(c.id(), relinkedComment);
+            }
+            relinkDoneLedger.record(key, "");
+            patched++;
+        }
+        System.out.println("relink done: " + patched + " issues patched");
+    }
+
+    // Replaces every relink placeholder with the now-real issue URL, or the original Jira browse link if its target
+    // was somehow never imported (e.g. excluded from the export after the forward reference was recorded).
+    private String relinkText(String text) {
+        Matcher m = RELINK_TOKEN.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String key = m.group(1);
+            String replacement =
+                    migrationLedger.done(key) ? issueUrl(migrationLedger.get(key)) : jiraBrowseBase + "/browse/" + key;
+            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     // Single pre-pass: collect every fixVersion and label in one read of the export, then create the milestones and

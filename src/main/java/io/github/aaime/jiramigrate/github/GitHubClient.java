@@ -198,6 +198,41 @@ public class GitHubClient {
         }
     }
 
+    public String getIssueBody(int number) throws IOException, InterruptedException {
+        return getJson(repoPath() + "/issues/" + number).path("body").asText("");
+    }
+
+    public void updateIssueBody(int number, String body) throws IOException, InterruptedException {
+        send(patch(repoPath() + "/issues/" + number, Map.of("body", body)));
+    }
+
+    /** id -> body for every comment on {@code number}, all pages. The import API never returns comment ids. */
+    public List<IssueComment> listIssueComments(int number) throws IOException, InterruptedException {
+        List<IssueComment> result = new ArrayList<>();
+        int page = 1;
+        while (true) {
+            JsonNode arr = getJson(repoPath() + "/issues/" + number + "/comments?per_page=100&page=" + page);
+            if (!arr.isArray() || arr.isEmpty()) break;
+            for (JsonNode c : arr)
+                result.add(new IssueComment(c.get("id").asLong(), c.path("body").asText("")));
+            page++;
+        }
+        return result;
+    }
+
+    public void updateComment(long commentId, String body) throws IOException, InterruptedException {
+        send(patch(repoPath() + "/issues/comments/" + commentId, Map.of("body", body)));
+    }
+
+    public record IssueComment(long id, String body) {}
+
+    private HttpRequest patch(String path, Map<String, String> jsonBody) throws IOException {
+        return request(path)
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(Json.MAPPER.writeValueAsString(jsonBody)))
+                .build();
+    }
+
     /**
      * Submits an import request and returns the status URL to poll. Uses the golden-comet preview media type the Issue
      * Import API still requires.
