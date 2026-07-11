@@ -4,6 +4,7 @@
  */
 package io.github.aaime.jiramigrate;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -61,6 +62,44 @@ public class Main {
             throw new ParameterException(spec.commandLine(), "Missing required environment variable " + name);
         }
         return v;
+    }
+
+    /** Runs an input check, turning an {@link IllegalArgumentException} into a user-facing CLI error. */
+    static void validate(CommandSpec spec, Runnable check) {
+        try {
+            check.run();
+        } catch (IllegalArgumentException e) {
+            throw new ParameterException(spec.commandLine(), e.getMessage());
+        }
+    }
+
+    static void checkReadableFile(Path path, String argLabel) {
+        if (!Files.exists(path)) {
+            throw new IllegalArgumentException(argLabel + " not found: " + path);
+        }
+        if (!Files.isRegularFile(path)) {
+            throw new IllegalArgumentException(argLabel + " is not a regular file: " + path);
+        }
+        if (!Files.isReadable(path)) {
+            throw new IllegalArgumentException(argLabel + " is not readable: " + path);
+        }
+    }
+
+    /**
+     * Fails with a clear message if {@code export} has never run, instead of every later stage silently doing nothing.
+     */
+    static void checkExported(WorkDir work) {
+        if (!Files.isDirectory(work.ticketsDir())) {
+            throw new IllegalArgumentException(
+                    "No exported tickets found in " + work.ticketsDir() + "; run 'export' first");
+        }
+    }
+
+    static void checkTicketExists(WorkDir work, String key) {
+        if (!Files.exists(work.ticketFile(key))) {
+            throw new IllegalArgumentException("No exported ticket " + key + " found under " + work.ticketsDir()
+                    + "; check the key, or that it was not excluded by --range/--exclude-security-level");
+        }
     }
 
     @Command(name = "export", description = "parse Jira bulk XML into the work dir")
@@ -130,6 +169,7 @@ public class Main {
                 if (++count[0] % 500 == 0) System.out.println("... " + count[0] + " tickets so far");
             };
             if (xml != null) {
+                validate(spec, () -> checkReadableFile(xml, "<bulk-xml>"));
                 parser.parse(xml, sink);
             } else {
                 JiraDownloader downloader =
@@ -180,6 +220,9 @@ public class Main {
 
     @Command(name = "map-users", description = "seed/refresh the user mapping")
     static class MapUsers implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
         @Option(
                 names = "--users-csv",
                 paramLabel = "<file>",
@@ -189,6 +232,9 @@ public class Main {
 
         @Override
         public Integer call() throws Exception {
+            if (usersCsv != null) {
+                validate(spec, () -> checkReadableFile(usersCsv, "--users-csv"));
+            }
             WorkDir work = workDir();
             ExportStore store = new ExportStore(work);
             UserMap users = new UserMap(work.usersFile());
@@ -220,6 +266,7 @@ public class Main {
         @Override
         public Integer call() throws Exception {
             WorkDir work = workDir();
+            validate(spec, () -> checkExported(work));
             GitHubClient github = new GitHubClient(
                     requireEnv(spec, "GITHUB_TOKEN"),
                     requireEnv(spec, "GITHUB_OWNER"),
@@ -245,6 +292,7 @@ public class Main {
         @Override
         public Integer call() throws Exception {
             WorkDir work = workDir();
+            validate(spec, () -> checkExported(work));
             GitHubClient github = new GitHubClient(
                     requireEnv(spec, "GITHUB_TOKEN"),
                     requireEnv(spec, "GITHUB_OWNER"),
@@ -266,8 +314,11 @@ public class Main {
         @Override
         public Integer call() {
             String base = requireEnv(spec, "JIRA_BASE_URL");
-            ExportStore store = new ExportStore(workDir());
-            UserMap users = new UserMap(workDir().usersFile());
+            WorkDir work = workDir();
+            validate(spec, () -> checkExported(work));
+            validate(spec, () -> checkTicketExists(work, key));
+            ExportStore store = new ExportStore(work);
+            UserMap users = new UserMap(work.usersFile());
             users.seed(store.loadAccounts()); // in-memory, so names resolve even before map-users
             UnaryOperator<String> display = users::displayName;
             MarkupConverter converter = new MarkupConverter(display, id -> null, k -> null);

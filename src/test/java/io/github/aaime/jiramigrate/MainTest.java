@@ -10,11 +10,18 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import io.github.aaime.jiramigrate.Main.Export;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class MainTest {
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
 
     @Test
     public void testNoRangeAcceptsEverything() {
@@ -61,5 +68,64 @@ public class MainTest {
         assertTrue(Export.isExcludedSecurityLevel("Vulnerability", List.of("Vulnerability")));
         assertFalse(Export.isExcludedSecurityLevel("Internal", List.of("Vulnerability")));
         assertFalse(Export.isExcludedSecurityLevel(null, List.of("Vulnerability")));
+    }
+
+    @Test
+    public void testReadableFileAccepted() throws Exception {
+        Path file = tmp.newFile("bulk.xml").toPath();
+        Main.checkReadableFile(file, "<bulk-xml>"); // must not throw
+    }
+
+    @Test
+    public void testMissingFileRejectedWithClearMessage() {
+        Path missing = Path.of(tmp.getRoot().getAbsolutePath()).resolve("nope.xml");
+        try {
+            Main.checkReadableFile(missing, "<bulk-xml>");
+            fail("expected missing file to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("<bulk-xml>"));
+            assertTrue(e.getMessage().contains("not found"));
+        }
+    }
+
+    @Test
+    public void testDirectoryRejectedAsNotARegularFile() {
+        Path dir = Path.of(tmp.getRoot().getAbsolutePath());
+        try {
+            Main.checkReadableFile(dir, "--users-csv");
+            fail("expected a directory to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("not a regular file"));
+        }
+    }
+
+    @Test
+    public void testCheckExportedRequiresTicketsDirectory() throws Exception {
+        WorkDir empty = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()).resolve("not-exported"));
+        try {
+            Main.checkExported(empty);
+            fail("expected missing tickets directory to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("run 'export' first"));
+        }
+
+        WorkDir exported = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()).resolve("exported"));
+        Files.createDirectories(exported.ticketsDir());
+        Main.checkExported(exported); // must not throw
+    }
+
+    @Test
+    public void testCheckTicketExists() throws Exception {
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        Files.createDirectories(work.ticketsDir());
+        Files.writeString(work.ticketFile("GEOS-1"), "{}");
+
+        Main.checkTicketExists(work, "GEOS-1"); // must not throw
+        try {
+            Main.checkTicketExists(work, "GEOS-2");
+            fail("expected an unexported ticket key to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("GEOS-2"));
+        }
     }
 }
