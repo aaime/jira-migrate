@@ -52,7 +52,9 @@ public class ExportStore {
         try {
             Map<String, String> merged = loadAccounts();
             merged.putAll(accounts);
-            Files.write(work.accountsFile(), Json.MAPPER.writeValueAsBytes(merged));
+            Path file = work.accountsFile();
+            Files.createDirectories(file.getParent());
+            Files.write(file, Json.MAPPER.writeValueAsBytes(merged));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write accounts", e);
         }
