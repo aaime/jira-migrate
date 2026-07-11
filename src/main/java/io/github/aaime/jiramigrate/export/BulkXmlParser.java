@@ -65,24 +65,31 @@ public class BulkXmlParser {
         }
     }
 
-    // Only element names that are direct children of <item> are meaningful; a custom field can nest a child
-    // element sharing a tracked name (e.g. a <label> inside a <customfieldvalues>), so depth is tracked to avoid
-    // matching those by accident.
+    // Direct children of <item> are meaningful, plus the known plural wrappers (<comments>, <attachments>,
+    // <labels>) one level deeper; a custom field can nest a child element sharing a tracked name (e.g. a <label>
+    // inside a <customfieldvalues>), so depth is tracked to avoid matching those by accident.
     private Ticket readItem(XMLStreamReader r) throws XMLStreamException {
         Ticket t = new Ticket();
         int depth = 0;
+        String section = null; // the depth-1 wrapper currently open: "comments", "attachments" or "labels"
         while (r.hasNext()) {
             int event = r.next();
             if (event == XMLStreamConstants.END_ELEMENT) {
                 if ("item".equals(r.getLocalName())) return t;
                 depth--;
+                if (depth == 0) section = null;
                 continue;
             }
             if (event != XMLStreamConstants.START_ELEMENT) continue;
             depth++;
+            String name = r.getLocalName();
+            if (depth == 2 && section != null) {
+                if (readWrappedChild(r, section, name, t)) depth--;
+                continue;
+            }
             if (depth != 1) continue;
             boolean consumed = true;
-            switch (r.getLocalName()) {
+            switch (name) {
                 case "key" -> t.key = r.getElementText().trim();
                 case "summary" -> t.summary = r.getElementText();
                 case "description" -> t.description = r.getElementText();
@@ -91,21 +98,49 @@ public class BulkXmlParser {
                 case "priority" -> t.priority = r.getElementText();
                 case "resolution" -> t.resolution = r.getElementText();
                 case "security" -> t.securityLevel = r.getElementText();
-                case "reporter" -> readUser(r, id -> t.reporter = id, name -> t.reporterName = name);
-                case "assignee" -> readUser(r, id -> t.assignee = id, name -> t.assigneeName = name);
+                case "reporter" -> readUser(r, id -> t.reporter = id, name2 -> t.reporterName = name2);
+                case "assignee" -> readUser(r, id -> t.assignee = id, name2 -> t.assigneeName = name2);
                 case "created" -> t.created = date(r.getElementText());
                 case "updated" -> t.updated = date(r.getElementText());
                 case "resolved" -> t.resolved = date(r.getElementText());
                 case "component" -> t.components.add(r.getElementText());
                 case "fixVersion" -> t.fixVersions.add(r.getElementText());
-                case "label" -> t.labels.add(r.getElementText());
-                case "comment" -> t.comments.add(readComment(r));
-                case "attachment" -> t.attachments.add(readAttachment(r));
+                case "comments", "attachments", "labels" -> {
+                    section = name;
+                    consumed = false;
+                }
                 default -> consumed = false; // custom field or chrome: leave open, its children stay at depth > 1
             }
             if (consumed) depth--;
         }
         return t;
+    }
+
+    // True if the child was fully consumed here (self-closing via getElementText), so the caller can pop depth back.
+    private boolean readWrappedChild(XMLStreamReader r, String section, String childName, Ticket t)
+            throws XMLStreamException {
+        switch (section) {
+            case "comments":
+                if ("comment".equals(childName)) {
+                    t.comments.add(readComment(r));
+                    return true;
+                }
+                return false;
+            case "attachments":
+                if ("attachment".equals(childName)) {
+                    t.attachments.add(readAttachment(r));
+                    return true;
+                }
+                return false;
+            case "labels":
+                if ("label".equals(childName)) {
+                    t.labels.add(r.getElementText());
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+        }
     }
 
     private Ticket.Comment readComment(XMLStreamReader r) throws XMLStreamException {

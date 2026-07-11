@@ -39,4 +39,51 @@ public class BulkXmlParserTest {
         assertEquals("Vulnerability", tickets.get(0).securityLevel);
         assertNull(tickets.get(1).securityLevel);
     }
+
+    // Real Jira XML view wraps comments/attachments/labels in a plural parent element, one level deeper than <item>'s
+    // other direct children; a prior fix for customfield-collision safety broke exactly this nesting.
+    @Test
+    public void testWrappedCommentsAttachmentsAndLabelsParsed() throws Exception {
+        String xml = "<rss version=\"0.92\"><channel><item>"
+                + "<key>GEOS-1</key><summary>s</summary>"
+                + "<labels><label>bug-scrub</label><label>needs-triage</label></labels>"
+                + "<comments><comment id=\"1\" author=\"acc:1\" created=\"Thu, 2 Jul 2026 11:00:00 +0000\">"
+                + "&lt;p&gt;hi&lt;/p&gt;</comment></comments>"
+                + "<attachments><attachment id=\"555\" name=\"shot.png\" size=\"4\" author=\"acc:1\" "
+                + "created=\"Wed, 1 Jul 2026 10:05:00 +0000\"/></attachments>"
+                + "</item></channel></rss>";
+        Path file = tmp.newFile("bulk.xml").toPath();
+        Files.writeString(file, xml, StandardCharsets.UTF_8);
+
+        List<Ticket> tickets = new ArrayList<>();
+        new BulkXmlParser("https://jira.example", new HashMap<>()).parse(file, tickets::add);
+
+        Ticket t = tickets.get(0);
+        assertEquals(List.of("bug-scrub", "needs-triage"), t.labels);
+        assertEquals(1, t.comments.size());
+        assertEquals("acc:1", t.comments.get(0).author);
+        assertEquals(1, t.attachments.size());
+        assertEquals("555", t.attachments.get(0).id);
+        assertEquals("shot.png", t.attachments.get(0).filename);
+    }
+
+    // A customfield can nest a child element that happens to share a tracked name (e.g. a <label> under
+    // <customfieldvalues>); it must not be mistaken for a real top-level label.
+    @Test
+    public void testCustomFieldChildNotMistakenForTrackedElement() throws Exception {
+        String xml = "<rss version=\"0.92\"><channel><item>"
+                + "<key>GEOS-1</key><summary>s</summary>"
+                + "<customfields><customfield id=\"customfield_1\">"
+                + "<customfieldname>Triage</customfieldname>"
+                + "<customfieldvalues><label>geojson</label></customfieldvalues>"
+                + "</customfield></customfields>"
+                + "</item></channel></rss>";
+        Path file = tmp.newFile("bulk.xml").toPath();
+        Files.writeString(file, xml, StandardCharsets.UTF_8);
+
+        List<Ticket> tickets = new ArrayList<>();
+        new BulkXmlParser("https://jira.example", new HashMap<>()).parse(file, tickets::add);
+
+        assertEquals(List.of(), tickets.get(0).labels);
+    }
 }

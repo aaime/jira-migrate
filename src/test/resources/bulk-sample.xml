@@ -19,8 +19,15 @@
       <created>Wed, 1 Jul 2026 10:00:00 +0000</created>
       <updated>Thu, 2 Jul 2026 10:00:00 +0000</updated>
       <resolved>Thu, 2 Jul 2026 10:00:00 +0000</resolved>
-      <comment author="acc:1" created="Thu, 2 Jul 2026 11:00:00 +0000">&lt;p&gt;Fixed in trunk.&lt;/p&gt;</comment>
-      <attachment id="555" name="shot.png" size="4" author="acc:1" created="Wed, 1 Jul 2026 10:05:00 +0000"/>
+      <labels>
+        <label>bug-scrub</label>
+      </labels>
+      <comments>
+        <comment author="acc:1" created="Thu, 2 Jul 2026 11:00:00 +0000">&lt;p&gt;Fixed in trunk.&lt;/p&gt;</comment>
+      </comments>
+      <attachments>
+        <attachment id="555" name="shot.png" size="4" author="acc:1" created="Wed, 1 Jul 2026 10:05:00 +0000"/>
+      </attachments>
     </item>
     <item>
       <key>GEOS-2</key>
