@@ -8,6 +8,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
@@ -20,10 +29,15 @@ import io.github.aaime.jiramigrate.model.Ticket;
  * download URL in the attachments ledger.
  *
  * <p>Both steps are idempotent through the ledger: an id already present is skipped, so a restart resumes exactly where
- * it stopped. Asset names are prefixed with the ticket key to avoid collisions across tickets that reuse a common
- * filename such as {@code image.png}.
+ * it stopped. Asset names are prefixed with the ticket key, but two distinct attachments can still sanitize to the same
+ * asset name (e.g. two tickets each carrying a screenshot literally named the same way); those are grouped up front and
+ * uploaded one after another on the same thread, so no two threads ever race to create the same asset name. Distinct
+ * names run in parallel on a small fixed thread pool, since they carry no ordering dependency on each other (unlike
+ * {@code import}, which must run in ascending GEOS-id order for cross-reference resolution).
  */
 public class AttachmentUploader {
+
+    private static final int CONCURRENCY = 6;
 
     private final GitHubClient github;
     private final JiraDownloader downloader;
@@ -47,9 +61,11 @@ public class AttachmentUploader {
         this.releaseTag = releaseTag;
     }
 
+    private record Pending(String ticketKey, Ticket.Attachment attachment, String assetName) {}
+
     public void uploadAll() throws IOException, InterruptedException {
         long releaseId = github.getOrCreateReleaseId(releaseTag);
-        int uploaded = 0;
+        Map<String, List<Pending>> byAssetName = new LinkedHashMap<>();
         int skipped = 0;
         for (String key : store.keys()) {
             Ticket t = store.load(key);
@@ -59,18 +75,52 @@ public class AttachmentUploader {
                     skipped++;
                     continue;
                 }
-                uploadOne(releaseId, key, a);
-                if (++uploaded % 50 == 0) System.out.println("uploaded " + uploaded + " attachments");
+                String assetName = sanitize(key + "-" + a.filename);
+                byAssetName.computeIfAbsent(assetName, k -> new ArrayList<>()).add(new Pending(key, a, assetName));
             }
         }
-        System.out.println("attachments done: " + uploaded + " uploaded, " + skipped + " skipped");
+
+        AtomicInteger uploaded = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(CONCURRENCY);
+        try {
+            List<Future<Void>> futures = new ArrayList<>();
+            for (List<Pending> group : byAssetName.values()) {
+                futures.add(pool.submit(() -> {
+                    for (Pending p : group) {
+                        uploadOne(releaseId, p.ticketKey(), p.attachment(), p.assetName());
+                        int done = uploaded.incrementAndGet();
+                        if (done % 50 == 0) System.out.println("uploaded " + done + " attachments");
+                    }
+                    return null;
+                }));
+            }
+            awaitAll(futures);
+        } finally {
+            pool.shutdown();
+        }
+
+        System.out.println("attachments done: " + uploaded.get() + " uploaded, " + skipped + " skipped");
         System.out.println("downloaded attachments kept at " + work.attachmentsDir() + " for restart safety; "
                 + "delete manually once the migration is final");
     }
 
-    private void uploadOne(long releaseId, String ticketKey, Ticket.Attachment a)
+    // Surfaces the first real failure with its original type, cancelling the rest so one broken attachment does not
+    // let the whole pool run to completion silently swallowing sibling errors.
+    private static void awaitAll(List<Future<Void>> futures) throws IOException, InterruptedException {
+        try {
+            for (Future<Void> f : futures) f.get();
+        } catch (ExecutionException e) {
+            futures.forEach(f -> f.cancel(true));
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) throw io;
+            if (cause instanceof InterruptedException ie) throw ie;
+            if (cause instanceof RuntimeException re) throw re;
+            throw new IOException("Attachment upload failed", cause);
+        }
+    }
+
+    private void uploadOne(long releaseId, String ticketKey, Ticket.Attachment a, String assetName)
             throws IOException, InterruptedException {
-        String assetName = sanitize(ticketKey + "-" + a.filename);
         Path local = work.attachment(ticketKey, assetName);
         downloader.download(a.sourceUrl, local);
         String contentType = probe(local);

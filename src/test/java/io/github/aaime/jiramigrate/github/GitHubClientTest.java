@@ -271,6 +271,85 @@ public class GitHubClientTest {
         assertEquals("https://example.org/a.png", url);
     }
 
+    // Two concurrent uploads of the same name both see "not found" and both POST; the loser's 422 must resolve to
+    // reusing the winner's asset rather than failing the whole run.
+    @Test
+    public void testUploadReleaseAssetResolvesConcurrentRaceOn422() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("race")
+                .whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("race")
+                .whenScenarioStateIs(STARTED)
+                .willReturn(
+                        aResponse()
+                                .withStatus(422)
+                                .withBody(
+                                        "{\"errors\":[{\"resource\":\"ReleaseAsset\",\"code\":\"already_exists\",\"field\":\"name\"}]}"))
+                .willSetStateTo("won-by-sibling"));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("race")
+                .whenScenarioStateIs("won-by-sibling")
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":42,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":5,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/42"))
+                .willReturn(aResponse().withStatus(200).withBody("hello")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/a.png", url);
+    }
+
+    // Reproduces the real-world case where GitHub's listing endpoint lags behind its own uniqueness check: the
+    // asset genuinely is not visible for the first couple of rechecks, and only appears a bit later.
+    @Test
+    public void testUploadReleaseAssetRetriesWhenNotYetVisibleAfter422() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.png").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("lag")
+                .whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(200).withBody("[]"))
+                .willSetStateTo("still-missing"));
+        wire.stubFor(
+                post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                        .willReturn(
+                                aResponse()
+                                        .withStatus(422)
+                                        .withBody(
+                                                "{\"errors\":[{\"resource\":\"ReleaseAsset\",\"code\":\"already_exists\",\"field\":\"name\"}]}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("lag")
+                .whenScenarioStateIs("still-missing")
+                .willReturn(aResponse().withStatus(200).withBody("[]"))
+                .willSetStateTo("now-visible"));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .inScenario("lag")
+                .whenScenarioStateIs("now-visible")
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"id\":42,\"name\":\"a.png\",\"state\":\"uploaded\",\"size\":5,"
+                                + "\"browser_download_url\":\"https://example.org/a.png\"}]")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/assets/42"))
+                .willReturn(aResponse().withStatus(200).withBody("hello")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        github.raceRecheckInitialMillis = 1;
+        String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
+
+        assertEquals("https://example.org/a.png", url);
+    }
+
     // Same name and size, but different bytes (a collision, not a resumed upload): the MD5 mismatch must still
     // trigger delete + replace, not a false-positive reuse.
     @Test

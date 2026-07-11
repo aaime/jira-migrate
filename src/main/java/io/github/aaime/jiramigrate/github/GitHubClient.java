@@ -81,11 +81,23 @@ public class GitHubClient {
         return Json.MAPPER.readTree(created.body()).get("id").asLong();
     }
 
+    // Retry budget for the post-422 recheck: GitHub's list-assets endpoint has been observed to lag behind its own
+    // uniqueness check by a moment (a POST 422s as a duplicate, yet the very next listing call does not show it
+    // yet), independent of any concurrent upload on our side. Short exponential backoff rides out that window.
+    private static final int RACE_RECHECK_ATTEMPTS = 4;
+    long raceRecheckInitialMillis = 500; // package-private so tests can shrink the wait
+
     /**
      * Uploads {@code file} as a release asset and returns its browser download URL. Checks for an existing asset under
      * that name first (e.g. the ledger was reset, or the process died right after a prior upload), so a resumed run
      * never re-sends bytes GitHub already has: an asset with identical content (MD5, since the API exposes no checksum
      * of its own) is reused as-is; any other asset under that name is stale and is deleted and replaced.
+     *
+     * <p>Callers may run uploads concurrently (attachments have no ordering dependency on each other); two threads can
+     * both see "not found" and both POST the same name, so a 422 after that check is not necessarily stale data - it
+     * can mean a sibling thread's upload just won the race, or GitHub's own listing lagging behind its uniqueness
+     * check. Either way, the resolution is the same the second time around: look the name up again (retrying briefly if
+     * it is still not visible) and reuse it if the content matches, or replace it if not.
      */
     public String uploadReleaseAsset(long releaseId, String assetName, Path file, String contentType)
             throws IOException, InterruptedException {
@@ -96,10 +108,50 @@ public class GitHubClient {
             deleteReleaseAsset(existing.path("id").asLong());
         }
         HttpResponse<String> resp = postAsset(releaseId, assetName, file, contentType);
+        if (resp.statusCode() == 422) {
+            return resolveNameCollision(releaseId, assetName, file, contentType, resp);
+        }
         if (resp.statusCode() >= 400) {
             throw new IOException("GitHub " + resp.statusCode() + " uploading asset " + assetName + ": " + resp.body());
         }
         return Json.MAPPER.readTree(resp.body()).get("browser_download_url").asText();
+    }
+
+    private String resolveNameCollision(
+            long releaseId, String assetName, Path file, String contentType, HttpResponse<String> conflictResponse)
+            throws IOException, InterruptedException {
+        long backoff = raceRecheckInitialMillis;
+        for (int attempt = 1; attempt <= RACE_RECHECK_ATTEMPTS; attempt++) {
+            JsonNode racedWith = findReleaseAsset(releaseId, assetName);
+            if (racedWith != null) {
+                if (sameContent(racedWith, file)) {
+                    System.out.println("asset " + assetName + " already present after a name collision (attempt "
+                            + attempt + "); reusing it");
+                    return racedWith.path("browser_download_url").asText();
+                }
+                System.out.println("asset " + assetName + " collided with different content (attempt " + attempt
+                        + "); replacing it");
+                deleteReleaseAsset(racedWith.path("id").asLong());
+                HttpResponse<String> retry = postAsset(releaseId, assetName, file, contentType);
+                if (retry.statusCode() < 400) {
+                    return Json.MAPPER
+                            .readTree(retry.body())
+                            .get("browser_download_url")
+                            .asText();
+                }
+                conflictResponse = retry;
+                if (retry.statusCode() != 422) break;
+            }
+            if (attempt < RACE_RECHECK_ATTEMPTS) {
+                System.out.println("asset " + assetName
+                        + " reported already_exists but is not yet visible in the listing (attempt " + attempt
+                        + "/" + RACE_RECHECK_ATTEMPTS + "); retrying in " + backoff + "ms");
+                Thread.sleep(backoff);
+                backoff *= 2;
+            }
+        }
+        throw new IOException("GitHub " + conflictResponse.statusCode() + " uploading asset " + assetName + ": "
+                + conflictResponse.body());
     }
 
     private boolean sameContent(JsonNode existing, Path file) throws IOException, InterruptedException {

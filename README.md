@@ -31,7 +31,11 @@ the stage again.
    guess GitHub logins by matching display names against GitHub org members.
    Guesses are unconfirmed; you confirm them by hand before importing.
 3. **upload-attachments** - download each attachment and re-host it as an asset
-   of a single archive GitHub release, recording the download URL.
+   of a single archive GitHub release, recording the download URL. Runs 6
+   uploads concurrently (attachments have no ordering dependency on each
+   other); two attachments that happen to sanitize to the same asset name are
+   grouped up front and always uploaded on the same thread, so they can never
+   race each other.
 4. **import** - create milestones and labels, then import each ticket via the
    GitHub Issue Import API in ascending GEOS-id order. This API suppresses
    watcher notifications and backdates issues to their original Jira date. A
