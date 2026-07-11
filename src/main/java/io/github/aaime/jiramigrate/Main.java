@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import io.github.aaime.jiramigrate.export.BulkXmlParser;
 import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.export.JiraCommentClient;
 import io.github.aaime.jiramigrate.export.JiraDownloader;
 import io.github.aaime.jiramigrate.export.JiraExporter;
 import io.github.aaime.jiramigrate.export.JiraRemoteLinkClient;
@@ -302,6 +303,12 @@ public class Main {
                         + "GEOT=owner/geotools); repeatable")
         List<String> projectRepos = List.of();
 
+        @Option(
+                names = "--post-jira-breadcrumb",
+                description = "post a \"migrated to GitHub\" comment back on each original Jira issue (requires "
+                        + "JIRA_EMAIL and JIRA_TOKEN)")
+        boolean postJiraBreadcrumb;
+
         @Override
         public Integer call() throws Exception {
             WorkDir work = workDir();
@@ -310,7 +317,20 @@ public class Main {
             GitHubClient github =
                     new GitHubClient(token, requireEnv(spec, "GITHUB_OWNER"), requireEnv(spec, "GITHUB_REPO"));
             ProjectRegistry registry = buildProjectRegistry(spec, token, projectRepos);
-            new Importer(github, new ExportStore(work), work, requireEnv(spec, "JIRA_BASE_URL"), skipMentions, registry)
+            JiraCommentClient breadcrumbClient = postJiraBreadcrumb
+                    ? new JiraCommentClient(
+                            requireEnv(spec, "JIRA_BASE_URL"),
+                            requireEnv(spec, "JIRA_EMAIL"),
+                            requireEnv(spec, "JIRA_TOKEN"))
+                    : null;
+            new Importer(
+                            github,
+                            new ExportStore(work),
+                            work,
+                            requireEnv(spec, "JIRA_BASE_URL"),
+                            skipMentions,
+                            registry,
+                            breadcrumbClient)
                     .importAll();
             return 0;
         }

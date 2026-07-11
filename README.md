@@ -43,7 +43,10 @@ the stage again.
    a ticket not yet imported (a genuine forward reference, a sibling still in
    flight, or a ticket belonging to another Jira project entirely - see
    "Cross-project references" below) always renders with a placeholder that a
-   final pass relinks once it resolves.
+   final pass relinks once it resolves. With `--post-jira-breadcrumb`, also
+   posts a one-line "migrated to GitHub" comment back on each original Jira
+   issue (once; a rerun does not repeat it), so anyone still browsing or
+   searching the old Jira project during the transition finds the new issue.
 
 A `preview GEOS-1234` command prints the Markdown a ticket would produce, for
 eyeballing conversions without touching GitHub.
@@ -131,7 +134,7 @@ to disk.
 | `GITHUB_TOKEN` | map-users, upload, import | PAT with `repo` scope |
 | `GITHUB_OWNER` / `GITHUB_REPO` | upload, import | target repository |
 | `GITHUB_ORG` | map-users | org whose members seed login guesses |
-| `JIRA_EMAIL` / `JIRA_TOKEN` | export (no `<bulk-xml>`), upload-attachments | basic auth for private attachments and for fetching the export directly |
+| `JIRA_EMAIL` / `JIRA_TOKEN` | export (no `<bulk-xml>`), upload-attachments, import (`--post-jira-breadcrumb`) | basic auth for private attachments, fetching the export directly, and posting the breadcrumb comment |
 | `ATTACHMENT_RELEASE_TAG` | upload-attachments | archive release tag (default `jira-attachments`) |
 
 ## Fetching the export directly from Jira
@@ -172,10 +175,17 @@ java -jar target/jira-migrate.jar export JIRA.xml \
 java -jar target/jira-migrate.jar map-users --users-csv export-users.csv
 # review work/users.yml, set confirmed: true on the logins you trust
 java -jar target/jira-migrate.jar upload-attachments
-java -jar target/jira-migrate.jar import --skip-mentions
+java -jar target/jira-migrate.jar import --skip-mentions \
+    --project-repo GEOT=osgeo/geotools-issues \
+    --post-jira-breadcrumb
 
 # inspect a single ticket's conversion at any time
 java -jar target/jira-migrate.jar preview GEOS-1050
+
+# once GeoTools is later migrated too, resolve any GEOS- references its own
+# tickets were left with, without re-importing anything
+JIRA_MIGRATE_WORK=work-geotools java -jar target/jira-migrate.jar relink \
+    --project-repo GEOS=you/migration-test
 ```
 
 Interrupt any stage and re-run it: finished work is skipped via the ledgers under
@@ -197,6 +207,7 @@ work/
     relink-pending.json      GEOS id -> tickets whose body/comments held a relink placeholder
     relink-done.json         GEOS id -> tickets fully resolved and patched (a remaining cross-project
                              reference to a not-yet-migrated project keeps a ticket out of this file)
+    breadcrumb-done.json     GEOS id -> tickets whose original Jira issue got the migrated-to-GitHub comment
 ```
 
 ## User mapping

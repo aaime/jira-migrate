@@ -350,6 +350,48 @@ public class ImporterTest {
                 .withRequestBody(containing("github.com/other/geotools/issues/7")));
     }
 
+    // A confirmed migration posts a breadcrumb comment back on the original Jira issue, once, pointing at the new
+    // GitHub issue; a rerun (already in the ledger) must not post it again.
+    @Test
+    public void testPostsJiraBreadcrumbOnceAfterImport() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        store.save(one);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+        wire.stubFor(post(urlPathEqualTo("/rest/api/2/issue/GEOS-1/comment"))
+                .willReturn(aResponse().withStatus(201).withBody("{}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        io.github.aaime.jiramigrate.export.JiraCommentClient breadcrumb =
+                new io.github.aaime.jiramigrate.export.JiraCommentClient(base, "e", "t");
+        Importer importer = new Importer(github, store, work, base, false, ProjectRegistry.EMPTY, breadcrumb);
+        importer.concurrency = 1;
+        importer.importAll();
+
+        wire.verify(postRequestedFor(urlPathEqualTo("/rest/api/2/issue/GEOS-1/comment"))
+                .withRequestBody(containing("github.com/o/r/issues/42")));
+
+        // rerun: GEOS-1 already migrated, must not post the breadcrumb a second time
+        Importer rerun = new Importer(github, store, work, base, false, ProjectRegistry.EMPTY, breadcrumb);
+        rerun.concurrency = 1;
+        rerun.importAll();
+        wire.verify(1, postRequestedFor(urlPathEqualTo("/rest/api/2/issue/GEOS-1/comment")));
+    }
+
     // Forces one ticket at a time: assertions here rely on the exact ascending submission order that concurrency
     // would make nondeterministic.
     private static Importer newImporter(GitHubClient github, ExportStore store, WorkDir work, String base) {

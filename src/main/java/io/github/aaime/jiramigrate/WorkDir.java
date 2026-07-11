@@ -53,6 +53,11 @@ public class WorkDir {
         return root.resolve("ledger").resolve("relink-done.json");
     }
 
+    /** Tickets whose original Jira issue already got the "migrated to GitHub" breadcrumb comment. */
+    public Path breadcrumbLedger() {
+        return root.resolve("ledger").resolve("breadcrumb-done.json");
+    }
+
     public Path usersFile() {
         return root.resolve("users.yml");
     }

@@ -22,6 +22,7 @@ import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.export.JiraCommentClient;
 import io.github.aaime.jiramigrate.model.Ticket;
 import io.github.aaime.jiramigrate.transform.ImportPayload;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
@@ -51,10 +52,12 @@ public class Importer {
     private final Ledger pendingLedger;
     private final Ledger relinkLedger;
     private final Ledger relinkDoneLedger;
+    private final Ledger breadcrumbLedger;
     private final Transformer transformer;
     private final Set<String> exportKeys;
     private final ProjectRegistry registry;
     private final String jiraBrowseBase;
+    private final JiraCommentClient breadcrumbClient;
 
     public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl) {
         this(github, store, work, jiraBaseUrl, false, ProjectRegistry.EMPTY);
@@ -64,11 +67,6 @@ public class Importer {
         this(github, store, work, jiraBaseUrl, skipMentions, ProjectRegistry.EMPTY);
     }
 
-    /**
-     * @param skipMentions when true the user map is used only to resolve display names, never {@code @mentions}, so the
-     *     migration can run without confirmed identities (or before consent is gathered)
-     * @param registry other projects' repos, for cross-project references (e.g. a GEOS ticket linking to a GEOT one)
-     */
     public Importer(
             GitHubClient github,
             ExportStore store,
@@ -76,15 +74,35 @@ public class Importer {
             String jiraBaseUrl,
             boolean skipMentions,
             ProjectRegistry registry) {
+        this(github, store, work, jiraBaseUrl, skipMentions, registry, null);
+    }
+
+    /**
+     * @param skipMentions when true the user map is used only to resolve display names, never {@code @mentions}, so the
+     *     migration can run without confirmed identities (or before consent is gathered)
+     * @param registry other projects' repos, for cross-project references (e.g. a GEOS ticket linking to a GEOT one)
+     * @param breadcrumbClient when non-null, posts a "migrated to GitHub" comment back on each ticket's original Jira
+     *     issue right after it is imported; null disables the breadcrumb entirely
+     */
+    public Importer(
+            GitHubClient github,
+            ExportStore store,
+            WorkDir work,
+            String jiraBaseUrl,
+            boolean skipMentions,
+            ProjectRegistry registry,
+            JiraCommentClient breadcrumbClient) {
         this.github = github;
         this.store = store;
         this.migrationLedger = new Ledger(work.migrationLedger());
         this.pendingLedger = new Ledger(work.pendingImportLedger());
         this.relinkLedger = new Ledger(work.relinkLedger());
         this.relinkDoneLedger = new Ledger(work.relinkDoneLedger());
+        this.breadcrumbLedger = new Ledger(work.breadcrumbLedger());
         this.exportKeys = new HashSet<>(store.keys());
         this.registry = registry;
         this.jiraBrowseBase = jiraBaseUrl;
+        this.breadcrumbClient = breadcrumbClient;
 
         UserMap users = new UserMap(work.usersFile());
         users.seed(store.loadAccounts());
@@ -142,8 +160,7 @@ public class Importer {
         if (statusUrl == null && resuming) {
             int existing = github.findIssueByTitlePrefix(t.key);
             if (existing >= 0) {
-                migrationLedger.record(t.key, String.valueOf(existing));
-                if (hasForwardReference(t)) relinkLedger.record(t.key, "");
+                finishTicket(t, existing);
                 return;
             }
         }
@@ -156,8 +173,29 @@ public class Importer {
             // Recorded before polling: a crash mid-poll re-polls this URL on restart, never resubmits the import.
             pendingLedger.record(t.key, statusUrl);
         }
-        migrationLedger.record(t.key, String.valueOf(resolveNumber(t.key, statusUrl)));
+        finishTicket(t, resolveNumber(t.key, statusUrl));
+    }
+
+    private void finishTicket(Ticket t, int issueNumber) throws IOException, InterruptedException {
+        migrationLedger.record(t.key, String.valueOf(issueNumber));
         if (hasForwardReference(t)) relinkLedger.record(t.key, "");
+        postBreadcrumb(t.key, issueNumber);
+    }
+
+    // Best-effort: a Jira-side write failure (e.g. the ticket was locked or archived since export) must not fail
+    // the migration itself, so it is logged and skipped rather than propagated.
+    private void postBreadcrumb(String key, int issueNumber) {
+        if (breadcrumbClient == null || breadcrumbLedger.done(key)) return;
+        String url = "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + issueNumber;
+        try {
+            breadcrumbClient.postComment(key, "This issue was migrated to GitHub: " + url);
+            breadcrumbLedger.record(key, "");
+        } catch (IOException e) {
+            System.out.println("could not post breadcrumb comment on " + key + ": " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.out.println("could not post breadcrumb comment on " + key + ": interrupted");
+        }
     }
 
     // A forward reference is one to a ticket that is part of this export but was not yet imported when t was
