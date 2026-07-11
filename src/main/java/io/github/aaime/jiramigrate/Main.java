@@ -9,13 +9,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import io.github.aaime.jiramigrate.export.BulkXmlParser;
 import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.export.JiraDownloader;
+import io.github.aaime.jiramigrate.export.JiraExporter;
 import io.github.aaime.jiramigrate.github.AttachmentUploader;
 import io.github.aaime.jiramigrate.github.GitHubClient;
 import io.github.aaime.jiramigrate.github.Importer;
+import io.github.aaime.jiramigrate.model.Ticket;
 import io.github.aaime.jiramigrate.transform.ImportPayload;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
 import io.github.aaime.jiramigrate.transform.Transformer;
@@ -65,7 +68,11 @@ public class Main {
         @Spec
         CommandSpec spec;
 
-        @Parameters(index = "0", paramLabel = "<bulk-xml>", description = "Jira bulk XML export file")
+        @Parameters(
+                index = "0",
+                arity = "0..1",
+                paramLabel = "<bulk-xml>",
+                description = "Jira bulk XML export file; omit to fetch every page directly from Jira via --jql")
         Path xml;
 
         @Option(
@@ -83,6 +90,18 @@ public class Main {
                         + "none excluded by default, so a restricted ticket is never dropped silently")
         List<String> excludeSecurityLevels = List.of();
 
+        @Option(
+                names = "--project",
+                defaultValue = "GEOS",
+                description = "Jira project key to fetch when no <bulk-xml> is given (default: ${DEFAULT-VALUE})")
+        String project;
+
+        @Option(
+                names = "--jql",
+                description = "full query to fetch when no <bulk-xml> is given, overriding --project entirely; "
+                        + "paged 1000 issues at a time, since a single Jira XML view request is capped at that")
+        String jql;
+
         @Override
         public Integer call() throws Exception {
             String base = requireEnv(spec, "JIRA_BASE_URL");
@@ -98,7 +117,7 @@ public class Main {
             int[] count = {0};
             int[] skippedRange = {0};
             int[] skippedSecurity = {0};
-            parser.parse(xml, t -> {
+            Consumer<Ticket> sink = t -> {
                 if (!inRange(t.key, fromTo)) {
                     skippedRange[0]++;
                     return;
@@ -108,8 +127,16 @@ public class Main {
                     return;
                 }
                 store.save(t);
-                if (++count[0] % 500 == 0) System.out.println("exported " + count[0] + " tickets");
-            });
+                if (++count[0] % 500 == 0) System.out.println("... " + count[0] + " tickets so far");
+            };
+            if (xml != null) {
+                parser.parse(xml, sink);
+            } else {
+                JiraDownloader downloader =
+                        new JiraDownloader(requireEnv(spec, "JIRA_EMAIL"), requireEnv(spec, "JIRA_TOKEN"));
+                String effectiveJql = jql != null ? jql : "project = " + project + " ORDER BY key ASC";
+                new JiraExporter(base, downloader, parser).fetchAll(effectiveJql, sink);
+            }
             store.saveAccounts(accounts);
             System.out.println("export complete: " + count[0] + " tickets, " + skippedRange[0] + " out of range, "
                     + skippedSecurity[0] + " excluded by security level, " + accounts.size() + " accounts");

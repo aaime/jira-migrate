@@ -23,7 +23,8 @@ the stage again.
    export never loads fully into memory. Optionally restricted to a numeric id
    range with `--range`, and to excluding a Jira issue security level (e.g.
    `Vulnerability`) with `--exclude-security-level`, so restricted tickets are
-   never even written to disk.
+   never even written to disk. If no `<bulk-xml>` file is given, the tool fetches
+   the project directly from Jira instead (see below).
 2. **map-users** - seed `users.yml` with every Jira account and, optionally,
    guess GitHub logins by matching display names against GitHub org members.
    Guesses are unconfirmed; you confirm them by hand before importing.
@@ -41,9 +42,15 @@ eyeballing conversions without touching GitHub.
 ## Requirements
 
 - Java 17+ and Maven (the build uses `mvnd`, plain `mvn` works too).
-- A Jira **bulk XML export** of the GEOS project (the "XML view" of an issue
-  search, saved to a file, e.g. `JIRA.xml`).
+- Either a Jira **bulk XML export** of the GEOS project (the "XML view" of an
+  issue search, saved to a file, e.g. `JIRA.xml`) or, for projects too large for
+  a single such export (Jira Cloud caps one at 1000 issues), a Jira account
+  email and API token so the tool can fetch it directly (see below).
 - A GitHub **personal access token** with `repo` scope for the target repo.
+- The target repo must have **at least one commit**: `upload-attachments` hosts
+  attachments as assets of a GitHub release, and the release API rejects an
+  empty repository (`422 Repository is empty`) since there is no commit to tag.
+  Creating the repo with "Add a README file" checked is enough.
 - For private attachments, a Jira account email and API token.
 
 ## Build
@@ -75,8 +82,27 @@ to disk.
 | `GITHUB_TOKEN` | map-users, upload, import | PAT with `repo` scope |
 | `GITHUB_OWNER` / `GITHUB_REPO` | upload, import | target repository |
 | `GITHUB_ORG` | map-users | org whose members seed login guesses |
-| `JIRA_EMAIL` / `JIRA_TOKEN` | upload-attachments | basic auth for private attachments |
+| `JIRA_EMAIL` / `JIRA_TOKEN` | export (no `<bulk-xml>`), upload-attachments | basic auth for private attachments and for fetching the export directly |
 | `ATTACHMENT_RELEASE_TAG` | upload-attachments | archive release tag (default `jira-attachments`) |
+
+## Fetching the export directly from Jira
+
+Jira Cloud's XML export view caps a single request at 1000 issues, too small
+for a GEOS-sized project (11k+ tickets). Omit `<bulk-xml>` and the tool pages
+through the project itself instead, 1000 issues at a time, using `JIRA_EMAIL` /
+`JIRA_TOKEN` for auth:
+
+```bash
+java -jar target/jira-migrate.jar export --project GEOS
+# or a fully custom query, overriding --project entirely:
+java -jar target/jira-migrate.jar export --jql "project = GEOS ORDER BY key ASC"
+```
+
+This uses the same legacy `/sr/jira.issueviews:searchrequest-xml/...` view as a
+manual "Export > XML" from the Issue Navigator, just paged. Atlassian has been
+deprecating parts of that legacy view on some Cloud sites; verify it responds
+against your instance with a narrow query first, e.g.
+`--jql "project = GEOS AND key = GEOS-1"`, before running the full fetch.
 
 ## Usage
 
@@ -94,7 +120,7 @@ export JIRA_EMAIL=you@example.org JIRA_TOKEN=...
 java -jar target/jira-migrate.jar export JIRA.xml \
     --range 1000/1100 \
     --exclude-security-level Vulnerability,Internal
-java -jar target/jira-migrate.jar map-users --users-csv users-export.csv
+java -jar target/jira-migrate.jar map-users --users-csv export-users.csv
 # review work/users.yml, set confirmed: true on the logins you trust
 java -jar target/jira-migrate.jar upload-attachments
 java -jar target/jira-migrate.jar import --skip-mentions
@@ -137,9 +163,10 @@ confirmed accounts become real `@mentions`. Everything else renders as the plain
 display name, so an unmapped account never pings an unrelated GitHub user.
 
 The bulk XML export carries no email, but a Jira **admin** can export one. From
-admin.atlassian.com (Directory -> Managed accounts -> Export users) you get a CSV
-with `User id`, name and `email`. Pass it to `map-users --users-csv <file>` and
-the contributor emails are folded into `work/users.yml`, turning it into a
+admin.atlassian.com (Directory -> Managed accounts -> Export users) you get a
+CSV (named `export-users.csv` by default) with `User id`, name and `email`. Pass
+it to `map-users --users-csv <file>` and the contributor emails are folded into
+`work/users.yml`, turning it into a
 verification worklist: contact each person once at that address to confirm the
 match and that they want to be linked, then set `confirmed: true`. The tool never
 sends mail itself.
@@ -167,4 +194,7 @@ sends mail itself.
 - Nothing excludes a restricted ticket by default: pass
   `--exclude-security-level` explicitly with the level name(s) used by your
   Jira project (Jira's Security Level field is free-form per project).
+- Direct-from-Jira export relies on a legacy XML view Atlassian may remove from
+  a given Cloud site; if it 404s, fall back to a manual per-page "Export > XML"
+  download and run `export <bulk-xml>` once per file.
 ```
