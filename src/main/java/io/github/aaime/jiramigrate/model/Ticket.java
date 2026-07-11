@@ -40,6 +40,7 @@ public class Ticket {
 
     public List<Comment> comments = new ArrayList<>();
     public List<Attachment> attachments = new ArrayList<>();
+    public List<WebLink> webLinks = new ArrayList<>();
 
     public static class Comment {
         public String author; // jira account
@@ -54,5 +55,11 @@ public class Ticket {
         public String author;
         public OffsetDateTime created;
         public String sourceUrl; // jira download url
+    }
+
+    /** A Jira "Web Link" (remote issue link), e.g. a link to a mailing list post or external tracker. */
+    public static class WebLink {
+        public String title;
+        public String url;
     }
 }

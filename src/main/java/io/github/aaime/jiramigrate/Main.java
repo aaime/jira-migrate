@@ -16,6 +16,7 @@ import io.github.aaime.jiramigrate.export.BulkXmlParser;
 import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.export.JiraDownloader;
 import io.github.aaime.jiramigrate.export.JiraExporter;
+import io.github.aaime.jiramigrate.export.JiraRemoteLinkClient;
 import io.github.aaime.jiramigrate.github.AttachmentUploader;
 import io.github.aaime.jiramigrate.github.GitHubClient;
 import io.github.aaime.jiramigrate.github.Importer;
@@ -172,10 +173,12 @@ public class Main {
                 validate(spec, () -> checkReadableFile(xml, "<bulk-xml>"));
                 parser.parse(xml, sink);
             } else {
-                JiraDownloader downloader =
-                        new JiraDownloader(requireEnv(spec, "JIRA_EMAIL"), requireEnv(spec, "JIRA_TOKEN"));
+                String email = requireEnv(spec, "JIRA_EMAIL");
+                String token = requireEnv(spec, "JIRA_TOKEN");
+                JiraDownloader downloader = new JiraDownloader(email, token);
+                JiraRemoteLinkClient remoteLinks = new JiraRemoteLinkClient(base, email, token);
                 String effectiveJql = jql != null ? jql : "project = " + project + " ORDER BY key ASC";
-                new JiraExporter(base, downloader, parser).fetchAll(effectiveJql, sink);
+                new JiraExporter(base, downloader, parser, remoteLinks).fetchAll(effectiveJql, sink);
             }
             store.saveAccounts(accounts);
             System.out.println("export complete: " + count[0] + " tickets, " + skippedRange[0] + " out of range, "

@@ -30,11 +30,21 @@ public class JiraExporter {
     private final String jiraBaseUrl;
     private final JiraDownloader downloader;
     private final BulkXmlParser parser;
+    private final JiraRemoteLinkClient remoteLinkClient; // null: web links are not fetched (e.g. bulk-xml-file mode)
 
     public JiraExporter(String jiraBaseUrl, JiraDownloader downloader, BulkXmlParser parser) {
+        this(jiraBaseUrl, downloader, parser, null);
+    }
+
+    public JiraExporter(
+            String jiraBaseUrl,
+            JiraDownloader downloader,
+            BulkXmlParser parser,
+            JiraRemoteLinkClient remoteLinkClient) {
         this.jiraBaseUrl = Urls.stripTrailingSlash(jiraBaseUrl);
         this.downloader = downloader;
         this.parser = parser;
+        this.remoteLinkClient = remoteLinkClient;
     }
 
     /** Fetches every page matching {@code jql}, invoking {@code sink} once per issue in ascending page order. */
@@ -47,15 +57,35 @@ public class JiraExporter {
                 downloader.download(pageUrl(jql, start), page);
                 parser.parse(page, t -> {
                     pageCount[0]++;
+                    if (remoteLinkClient != null) fetchWebLinks(t);
                     sink.accept(t);
                 });
             } catch (XMLStreamException e) {
                 throw new IOException("Cannot parse Jira export page at start=" + start, e);
+            } catch (RemoteLinkFetchException e) {
+                if (e.getCause() instanceof InterruptedException ie) throw ie;
+                throw (IOException) e.getCause();
             } finally {
                 Files.deleteIfExists(page);
             }
             if (pageCount[0] < pageSize) return;
             start += pageSize;
+        }
+    }
+
+    // Consumer<Ticket> cannot declare checked exceptions; this carries the client's IOException/InterruptedException
+    // out of the parser.parse lambda so fetchAll can rethrow it as-is.
+    private void fetchWebLinks(Ticket t) {
+        try {
+            t.webLinks = remoteLinkClient.fetch(t.key);
+        } catch (IOException | InterruptedException e) {
+            throw new RemoteLinkFetchException(e);
+        }
+    }
+
+    private static final class RemoteLinkFetchException extends RuntimeException {
+        RemoteLinkFetchException(Exception cause) {
+            super(cause);
         }
     }
 

@@ -24,7 +24,9 @@ the stage again.
    range with `--range`, and to excluding a Jira issue security level (e.g.
    `Vulnerability`) with `--exclude-security-level`, so restricted tickets are
    never even written to disk. If no `<bulk-xml>` file is given, the tool fetches
-   the project directly from Jira instead (see below).
+   the project directly from Jira instead (see below), in which case each
+   ticket's Jira "Web Links" are also fetched and added to the migrated issue
+   body under a **Links** heading (the bulk XML view does not carry them at all).
 2. **map-users** - seed `users.yml` with every Jira account and, optionally,
    guess GitHub logins by matching display names against GitHub org members.
    Guesses are unconfirmed; you confirm them by hand before importing.
@@ -197,4 +199,8 @@ sends mail itself.
 - Direct-from-Jira export relies on a legacy XML view Atlassian may remove from
   a given Cloud site; if it 404s, fall back to a manual per-page "Export > XML"
   download and run `export <bulk-xml>` once per file.
+- Web links are only migrated when exporting via direct Jira fetch (they
+  require a per-issue REST call not available from a bulk XML file); a ticket
+  exported from a manually downloaded `<bulk-xml>` file keeps no record of its
+  web links.
 ```

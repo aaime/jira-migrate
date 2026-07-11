@@ -55,6 +55,16 @@ public class Transformer {
     private String body(Ticket t) {
         StringBuilder b = new StringBuilder();
         b.append(converter.toMarkdown(t.description));
+        if (!t.webLinks.isEmpty()) {
+            b.append("\n\n**Links**\n");
+            for (Ticket.WebLink link : t.webLinks) {
+                b.append("- [")
+                        .append(safe(link.title))
+                        .append("](")
+                        .append(link.url)
+                        .append(")\n");
+            }
+        }
         b.append("\n\n---\n");
         b.append("*Migrated from [")
                 .append(t.key)

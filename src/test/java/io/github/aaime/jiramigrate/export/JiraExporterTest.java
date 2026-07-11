@@ -80,4 +80,31 @@ public class JiraExporterTest {
 
         assertEquals(List.of("GEOS-1", "GEOS-2"), keys);
     }
+
+    @Test
+    public void testWebLinksFetchedWhenRemoteLinkClientProvided() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        wire.stubFor(get(urlPathEqualTo("/sr/jira.issueviews:searchrequest-xml/temp/SearchRequest.xml"))
+                .withQueryParam("pager/start", equalTo("0"))
+                .willReturn(aResponse().withStatus(200).withBody(page("GEOS-1"))));
+        wire.stubFor(get(urlPathEqualTo("/sr/jira.issueviews:searchrequest-xml/temp/SearchRequest.xml"))
+                .withQueryParam("pager/start", equalTo("1"))
+                .willReturn(aResponse().withStatus(200).withBody(page())));
+        wire.stubFor(get(urlPathEqualTo("/rest/api/2/issue/GEOS-1/remotelink"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("[{\"object\":{\"url\":\"https://example.org/x\",\"title\":\"External\"}}]")));
+
+        BulkXmlParser parser = new BulkXmlParser(base, new HashMap<>());
+        JiraExporter exporter = new JiraExporter(
+                base, new JiraDownloader(null, null), parser, new JiraRemoteLinkClient(base, "e", "t"));
+        exporter.pageSize = 1;
+
+        List<Ticket> tickets = new ArrayList<>();
+        exporter.fetchAll("project = GEOS ORDER BY key ASC", tickets::add);
+
+        assertEquals(1, tickets.get(0).webLinks.size());
+        assertEquals("https://example.org/x", tickets.get(0).webLinks.get(0).url);
+        assertEquals("External", tickets.get(0).webLinks.get(0).title);
+    }
 }
