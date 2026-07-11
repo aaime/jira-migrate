@@ -21,7 +21,9 @@ the stage again.
 1. **export** - parse the Jira bulk XML export into one JSON file per ticket,
    plus an accountid -> display name directory. Streaming, so a multi-gigabyte
    export never loads fully into memory. Optionally restricted to a numeric id
-   range with `--range`.
+   range with `--range`, and to excluding a Jira issue security level (e.g.
+   `Vulnerability`) with `--exclude-security-level`, so restricted tickets are
+   never even written to disk.
 2. **map-users** - seed `users.yml` with every Jira account and, optionally,
    guess GitHub logins by matching display names against GitHub org members.
    Guesses are unconfirmed; you confirm them by hand before importing.
@@ -89,16 +91,16 @@ export GITHUB_OWNER=you GITHUB_REPO=migration-test
 export GITHUB_ORG=geoserver
 export JIRA_EMAIL=you@example.org JIRA_TOKEN=...
 
-java -jar target/jira-migrate.jar export JIRA.xml
-# or restrict to a numeric id range, e.g. only GEOS-1000..GEOS-1100:
-# java -jar target/jira-migrate.jar export JIRA.xml --range 1000/1100
-java -jar target/jira-migrate.jar map-users
+java -jar target/jira-migrate.jar export JIRA.xml \
+    --range 1000/1100 \
+    --exclude-security-level Vulnerability,Internal
+java -jar target/jira-migrate.jar map-users --users-csv users-export.csv
 # review work/users.yml, set confirmed: true on the logins you trust
 java -jar target/jira-migrate.jar upload-attachments
-java -jar target/jira-migrate.jar import
+java -jar target/jira-migrate.jar import --skip-mentions
 
 # inspect a single ticket's conversion at any time
-java -jar target/jira-migrate.jar preview GEOS-11435
+java -jar target/jira-migrate.jar preview GEOS-1050
 ```
 
 Interrupt any stage and re-run it: finished work is skipped via the ledgers under
@@ -157,8 +159,12 @@ sends mail itself.
 - `sync` (incremental REST delta re-export) is not implemented yet; the tool
   currently migrates from a bulk XML export only.
 - Watchers, votes, worklogs and native GitHub "linked issues" are not migrated.
-- `export --range` is meant for the initial XML-to-JSON conversion only. Later
-  stages tolerate references to tickets outside the exported range exactly like
-  a reference to another Jira project (e.g. GEOT-): the cross-reference simply
-  keeps its Jira browse URL instead of relinking to a GitHub issue.
+- `export --range` and `--exclude-security-level` are meant for the initial
+  XML-to-JSON conversion only. Later stages tolerate references to tickets that
+  were never exported exactly like a reference to another Jira project (e.g.
+  GEOT-): the cross-reference simply keeps its Jira browse URL instead of
+  relinking to a GitHub issue.
+- Nothing excludes a restricted ticket by default: pass
+  `--exclude-security-level` explicitly with the level name(s) used by your
+  Jira project (Jira's Security Level field is free-form per project).
 ```

@@ -6,6 +6,7 @@ package io.github.aaime.jiramigrate;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.UnaryOperator;
@@ -74,6 +75,14 @@ public class Main {
                         "only export tickets with numeric id in [from,to], e.g. 1000/1100 for GEOS-1000..GEOS-1100")
         String range;
 
+        @Option(
+                names = "--exclude-security-level",
+                split = ",",
+                paramLabel = "<level>",
+                description = "skip tickets whose Jira issue security level matches (e.g. Vulnerability); "
+                        + "none excluded by default, so a restricted ticket is never dropped silently")
+        List<String> excludeSecurityLevels = List.of();
+
         @Override
         public Integer call() throws Exception {
             String base = requireEnv(spec, "JIRA_BASE_URL");
@@ -87,18 +96,23 @@ public class Main {
                 throw new ParameterException(spec.commandLine(), e.getMessage());
             }
             int[] count = {0};
-            int[] skipped = {0};
+            int[] skippedRange = {0};
+            int[] skippedSecurity = {0};
             parser.parse(xml, t -> {
                 if (!inRange(t.key, fromTo)) {
-                    skipped[0]++;
+                    skippedRange[0]++;
+                    return;
+                }
+                if (isExcludedSecurityLevel(t.securityLevel, excludeSecurityLevels)) {
+                    skippedSecurity[0]++;
                     return;
                 }
                 store.save(t);
                 if (++count[0] % 500 == 0) System.out.println("exported " + count[0] + " tickets");
             });
             store.saveAccounts(accounts);
-            System.out.println("export complete: " + count[0] + " tickets, " + skipped[0] + " out of range, "
-                    + accounts.size() + " accounts");
+            System.out.println("export complete: " + count[0] + " tickets, " + skippedRange[0] + " out of range, "
+                    + skippedSecurity[0] + " excluded by security level, " + accounts.size() + " accounts");
             return 0;
         }
 
@@ -121,6 +135,10 @@ public class Main {
             int dash = key.lastIndexOf('-');
             int id = Integer.parseInt(key.substring(dash + 1));
             return id >= fromTo[0] && id <= fromTo[1];
+        }
+
+        static boolean isExcludedSecurityLevel(String securityLevel, List<String> excludeSecurityLevels) {
+            return securityLevel != null && excludeSecurityLevels.contains(securityLevel);
         }
     }
 

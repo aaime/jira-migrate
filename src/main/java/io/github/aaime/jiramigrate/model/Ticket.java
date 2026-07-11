@@ -25,6 +25,7 @@ public class Ticket {
     public String type;
     public String priority;
     public String resolution;
+    public String securityLevel; // Jira issue security level (e.g. "Vulnerability"), null when none is set
     public String reporter; // jira accountid, null when unassigned
     public String reporterName; // display name at export time
     public String assignee;

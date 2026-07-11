@@ -90,6 +90,7 @@ public class BulkXmlParser {
                 case "type" -> t.type = r.getElementText();
                 case "priority" -> t.priority = r.getElementText();
                 case "resolution" -> t.resolution = r.getElementText();
+                case "security" -> t.securityLevel = r.getElementText();
                 case "reporter" -> readUser(r, id -> t.reporter = id, name -> t.reporterName = name);
                 case "assignee" -> readUser(r, id -> t.assignee = id, name -> t.assigneeName = name);
                 case "created" -> t.created = date(r.getElementText());
