@@ -301,6 +301,55 @@ public class ImporterTest {
                 .withRequestBody(containing("github.com/o/r/issues/43")));
     }
 
+    // A GEOS ticket references a GEOT ticket: the registry resolves it against the external repo, live, with no
+    // stored ticket-to-issue map and no dependency on which project imports first.
+    @Test
+    public void testCrossProjectReferenceIsRelinkedAgainstExternalRepo() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.description = "<p>see <a href=\"" + base + "/browse/GEOT-99\">GEOT-99</a></p>";
+        store.save(one);
+
+        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .willReturn(
+                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/42"))
+                .willReturn(aResponse().withStatus(200).withBody("{\"body\":\"see https://relink.invalid/GEOT-99\"}")));
+        wire.stubFor(get(urlPathMatching("/repos/o/r/issues/42/comments.*"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(get(urlPathEqualTo("/search/issues"))
+                .withQueryParam("q", equalTo("repo:other/geotools in:title \"GEOT-99:\" type:issue"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"items\":[{\"title\":\"GEOT-99: fix\",\"number\":7}]}")));
+        wire.stubFor(patch(urlPathEqualTo("/repos/o/r/issues/42"))
+                .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        GitHubClient geotools = new GitHubClient("tok", "other", "geotools", base, base);
+        ProjectRegistry registry = new ProjectRegistry(java.util.Map.of("GEOT", geotools));
+        Importer importer = new Importer(github, store, work, base, false, registry);
+        importer.concurrency = 1;
+        importer.importAll();
+
+        wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("relink.invalid/GEOT-99")));
+        wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/42"))
+                .withRequestBody(containing("github.com/other/geotools/issues/7")));
+    }
+
     // Forces one ticket at a time: assertions here rely on the exact ascending submission order that concurrency
     // would make nondeterministic.
     private static Importer newImporter(GitHubClient github, ExportStore store, WorkDir work, String base) {

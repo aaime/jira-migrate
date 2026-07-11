@@ -1,0 +1,39 @@
+/* (c) 2026 Andrea Aime - all rights reserved
+ * This code is licensed under the GPLv3 license, available at the root
+ * application directory.
+ */
+package io.github.aaime.jiramigrate.github;
+
+import java.util.Map;
+
+/**
+ * Maps a Jira project prefix (e.g. {@code GEOT}) to the {@link GitHubClient} for the repo that project was migrated (or
+ * will be migrated) to, so a cross-project reference (e.g. a GeoServer ticket linking to a GeoTools one) can be
+ * resolved by searching that repo directly - live, with no stored ticket-to-issue map and no import-order dependency
+ * between the two projects.
+ */
+public class ProjectRegistry {
+
+    public static final ProjectRegistry EMPTY = new ProjectRegistry(Map.of());
+
+    private final Map<String, GitHubClient> byPrefix;
+
+    public ProjectRegistry(Map<String, GitHubClient> byPrefix) {
+        this.byPrefix = byPrefix;
+    }
+
+    /** The Jira project prefix of a ticket key, e.g. {@code "GEOT"} for {@code "GEOT-1234"}. */
+    public static String prefixOf(String key) {
+        int dash = key.indexOf('-');
+        return dash < 0 ? key : key.substring(0, dash);
+    }
+
+    public boolean knows(String key) {
+        return byPrefix.containsKey(prefixOf(key));
+    }
+
+    /** The client for the repo {@code key}'s project migrates to, or null if this registry has no entry for it. */
+    public GitHubClient clientFor(String key) {
+        return byPrefix.get(prefixOf(key));
+    }
+}

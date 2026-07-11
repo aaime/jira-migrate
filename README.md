@@ -40,12 +40,53 @@ the stage again.
    GitHub Issue Import API. This API suppresses watcher notifications and
    backdates issues to their original Jira date. Runs 6 imports concurrently;
    import order carries no correctness dependency, since a cross-reference to
-   a ticket not yet imported (a genuine forward reference, or simply a sibling
-   still in flight) always renders with a placeholder that a final pass
-   relinks once every ticket has been imported.
+   a ticket not yet imported (a genuine forward reference, a sibling still in
+   flight, or a ticket belonging to another Jira project entirely - see
+   "Cross-project references" below) always renders with a placeholder that a
+   final pass relinks once it resolves.
 
 A `preview GEOS-1234` command prints the Markdown a ticket would produce, for
 eyeballing conversions without touching GitHub.
+
+A `relink` command re-runs the relink pass on its own, without re-importing
+anything - use it to pick up references that could not resolve during
+`import` (typically a cross-project reference to a project that had not been
+migrated yet).
+
+## Cross-project references
+
+Jira tickets often cross-reference another project (e.g. a GeoServer ticket
+linking to a GeoTools one). Pass `--project-repo <PREFIX>=<owner/repo>` to
+`import` and `relink` (repeatable, one per external project) to resolve these
+live against that project's GitHub repo, e.g.:
+
+```
+import --project-repo GEOT=osgeo/geotools-issues
+```
+
+There is no stored ticket-to-issue map and no import-order dependency between
+the two projects: a reference to a project in this list is always rendered as
+a placeholder first, then resolved by searching the target repo for an issue
+titled `GEOT-1234: ...`. If that project has not been migrated yet, the ticket
+stays pending (not marked done) so a later `relink` run - once the other
+project exists - picks it up. Both projects need the other's mapping in their
+own `--project-repo` for the relink to work in both directions.
+
+For example, say GeoTools is migrated first, then GeoServer:
+
+```
+# GeoTools import happens first; GeoServer does not exist yet, so its own
+# GEOS- references stay unresolved placeholders in GeoTools's issues.
+JIRA_MIGRATE_WORK=work-geotools import
+
+# GeoServer import happens later. GeoTools already exists, so this resolves
+# GeoServer's GEOT- references immediately, in this same run.
+JIRA_MIGRATE_WORK=work-geoserver import --project-repo GEOT=osgeo/geotools-issues
+
+# Now that GeoServer exists, go back to GeoTools's work dir and resolve the
+# GEOS- references its own tickets were left with - no re-import needed.
+JIRA_MIGRATE_WORK=work-geotools relink --project-repo GEOS=osgeo/geoserver-issues
+```
 
 ## Requirements
 
@@ -153,8 +194,9 @@ work/
     attachments-map.json     attachment id -> hosted download URL
     pending-import.json      GEOS id -> submitted import status URL, until it settles
     migration-ledger.json    GEOS id -> created GitHub issue number
-    relink-pending.json      GEOS id -> tickets whose body/comments held a forward-reference placeholder
-    relink-done.json         GEOS id -> tickets already patched by the relink pass
+    relink-pending.json      GEOS id -> tickets whose body/comments held a relink placeholder
+    relink-done.json         GEOS id -> tickets fully resolved and patched (a remaining cross-project
+                             reference to a not-yet-migrated project keeps a ticket out of this file)
 ```
 
 ## User mapping

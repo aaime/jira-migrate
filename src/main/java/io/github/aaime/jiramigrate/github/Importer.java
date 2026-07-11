@@ -17,8 +17,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import io.github.aaime.jiramigrate.Concurrency;
 import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
@@ -36,19 +34,16 @@ import io.github.aaime.jiramigrate.usermap.UserMap;
  * (sequentially; the resulting map is read-only for the rest of the run).
  *
  * <p>Imports run on a small fixed thread pool: a cross-reference to a ticket not yet imported - whether it is a genuine
- * forward reference or simply a sibling still in flight on another thread - renders with a relink placeholder and is
- * patched by the second pass, which runs only after every import has finished. So import order carries no correctness
- * dependency; nothing here needs a dependency graph.
+ * forward reference, a sibling still in flight on another thread, or a ticket that belongs to another project
+ * altogether (see {@link ProjectRegistry}) - renders with a relink placeholder, resolved by {@link Relinker} after
+ * every import in this run has finished. So import order carries no correctness dependency; nothing here needs a
+ * dependency graph.
  */
 public class Importer {
 
     // Package-private so tests that assert on strict submission order (WireMock scenario state machines) can force
     // one ticket at a time; production always runs the default.
     int concurrency = 6;
-
-    // Reserved TLD (RFC 2606): can never collide with a real link, and reads as obviously broken if one ever leaks.
-    private static final String RELINK_HOST = "https://relink.invalid/";
-    private static final Pattern RELINK_TOKEN = Pattern.compile(Pattern.quote(RELINK_HOST) + "([A-Z]+-\\d+)");
 
     private final GitHubClient github;
     private final ExportStore store;
@@ -58,17 +53,29 @@ public class Importer {
     private final Ledger relinkDoneLedger;
     private final Transformer transformer;
     private final Set<String> exportKeys;
+    private final ProjectRegistry registry;
     private final String jiraBrowseBase;
 
     public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl) {
-        this(github, store, work, jiraBaseUrl, false);
+        this(github, store, work, jiraBaseUrl, false, ProjectRegistry.EMPTY);
+    }
+
+    public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl, boolean skipMentions) {
+        this(github, store, work, jiraBaseUrl, skipMentions, ProjectRegistry.EMPTY);
     }
 
     /**
      * @param skipMentions when true the user map is used only to resolve display names, never {@code @mentions}, so the
      *     migration can run without confirmed identities (or before consent is gathered)
+     * @param registry other projects' repos, for cross-project references (e.g. a GEOS ticket linking to a GEOT one)
      */
-    public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl, boolean skipMentions) {
+    public Importer(
+            GitHubClient github,
+            ExportStore store,
+            WorkDir work,
+            String jiraBaseUrl,
+            boolean skipMentions,
+            ProjectRegistry registry) {
         this.github = github;
         this.store = store;
         this.migrationLedger = new Ledger(work.migrationLedger());
@@ -76,6 +83,7 @@ public class Importer {
         this.relinkLedger = new Ledger(work.relinkLedger());
         this.relinkDoneLedger = new Ledger(work.relinkDoneLedger());
         this.exportKeys = new HashSet<>(store.keys());
+        this.registry = registry;
         this.jiraBrowseBase = jiraBaseUrl;
 
         UserMap users = new UserMap(work.usersFile());
@@ -121,7 +129,11 @@ public class Importer {
         }
 
         System.out.println("import done: " + done.get() + " imported, " + skipped + " skipped");
-        relinkForwardRefs();
+        newRelinker().relinkAll();
+    }
+
+    private Relinker newRelinker() {
+        return new Relinker(github, store, migrationLedger, relinkLedger, relinkDoneLedger, registry, jiraBrowseBase);
     }
 
     private void importOne(Ticket t, Map<String, Integer> milestones, boolean resuming)
@@ -160,7 +172,8 @@ public class Importer {
 
     private boolean referencesPlaceholder(String html) {
         for (String key : MarkupConverter.referencedKeys(html)) {
-            if (exportKeys.contains(key) && !migrationLedger.done(key)) return true;
+            if (migrationLedger.done(key)) continue;
+            if (exportKeys.contains(key) || registry.knows(key)) return true;
         }
         return false;
     }
@@ -177,52 +190,14 @@ public class Importer {
     }
 
     // Live cross-reference target: an already-imported issue links directly. A forward reference (to a ticket in
-    // this export not yet imported) gets a placeholder that the second pass replaces once every ticket is done;
-    // a reference to something outside this export (e.g. a GEOT- ticket) is left as its Jira browse link.
+    // this export, or in another project the registry knows about, not yet imported) gets a placeholder that
+    // Relinker replaces once it resolves; a reference to something outside both (e.g. an untracked project) is
+    // left as its Jira browse link.
     private String migratedIssueUrl(String key) {
-        if (migrationLedger.done(key)) return issueUrl(migrationLedger.get(key));
-        if (exportKeys.contains(key)) return RELINK_HOST + key;
+        if (migrationLedger.done(key))
+            return "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + migrationLedger.get(key);
+        if (exportKeys.contains(key) || registry.knows(key)) return Relinker.RELINK_HOST + key;
         return null;
-    }
-
-    private String issueUrl(String number) {
-        return "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + number;
-    }
-
-    // Second pass: every ticket that rendered with a relink placeholder gets its issue body and comments patched
-    // now that the whole export has been imported and every reference resolves. PATCH is idempotent, so a crash
-    // here just re-patches the same content on restart; relinkDoneLedger only avoids the redundant calls.
-    private void relinkForwardRefs() throws IOException, InterruptedException {
-        int patched = 0;
-        for (String key : store.keys()) {
-            if (!relinkLedger.done(key) || relinkDoneLedger.done(key)) continue;
-            int number = Integer.parseInt(migrationLedger.get(key));
-            String body = github.getIssueBody(number);
-            String relinked = relinkText(body);
-            if (!relinked.equals(body)) github.updateIssueBody(number, relinked);
-            for (GitHubClient.IssueComment c : github.listIssueComments(number)) {
-                String relinkedComment = relinkText(c.body());
-                if (!relinkedComment.equals(c.body())) github.updateComment(c.id(), relinkedComment);
-            }
-            relinkDoneLedger.record(key, "");
-            patched++;
-        }
-        System.out.println("relink done: " + patched + " issues patched");
-    }
-
-    // Replaces every relink placeholder with the now-real issue URL, or the original Jira browse link if its target
-    // was somehow never imported (e.g. excluded from the export after the forward reference was recorded).
-    private String relinkText(String text) {
-        Matcher m = RELINK_TOKEN.matcher(text);
-        StringBuilder out = new StringBuilder();
-        while (m.find()) {
-            String key = m.group(1);
-            String replacement =
-                    migrationLedger.done(key) ? issueUrl(migrationLedger.get(key)) : jiraBrowseBase + "/browse/" + key;
-            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
-        }
-        m.appendTail(out);
-        return out.toString();
     }
 
     // Single pre-pass: collect every fixVersion and label in one read of the export, then create the milestones and

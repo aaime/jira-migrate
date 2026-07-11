@@ -20,6 +20,8 @@ import io.github.aaime.jiramigrate.export.JiraRemoteLinkClient;
 import io.github.aaime.jiramigrate.github.AttachmentUploader;
 import io.github.aaime.jiramigrate.github.GitHubClient;
 import io.github.aaime.jiramigrate.github.Importer;
+import io.github.aaime.jiramigrate.github.ProjectRegistry;
+import io.github.aaime.jiramigrate.github.Relinker;
 import io.github.aaime.jiramigrate.model.Ticket;
 import io.github.aaime.jiramigrate.transform.ImportPayload;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
@@ -45,6 +47,7 @@ import picocli.CommandLine.Spec;
             Main.MapUsers.class,
             Main.UploadAttachments.class,
             Main.Import.class,
+            Main.Relink.class,
             Main.Preview.class
         })
 public class Main {
@@ -292,18 +295,84 @@ public class Main {
                 description = "use plain display names, never @mentions, so mapping is optional (e.g. before consent)")
         boolean skipMentions;
 
+        @Option(
+                names = "--project-repo",
+                paramLabel = "<PREFIX>=<owner/repo>",
+                description = "another Jira project's GitHub repo, for cross-project references (e.g. "
+                        + "GEOT=owner/geotools); repeatable")
+        List<String> projectRepos = List.of();
+
         @Override
         public Integer call() throws Exception {
             WorkDir work = workDir();
             validate(spec, () -> checkExported(work));
-            GitHubClient github = new GitHubClient(
-                    requireEnv(spec, "GITHUB_TOKEN"),
-                    requireEnv(spec, "GITHUB_OWNER"),
-                    requireEnv(spec, "GITHUB_REPO"));
-            new Importer(github, new ExportStore(work), work, requireEnv(spec, "JIRA_BASE_URL"), skipMentions)
+            String token = requireEnv(spec, "GITHUB_TOKEN");
+            GitHubClient github =
+                    new GitHubClient(token, requireEnv(spec, "GITHUB_OWNER"), requireEnv(spec, "GITHUB_REPO"));
+            ProjectRegistry registry = buildProjectRegistry(spec, token, projectRepos);
+            new Importer(github, new ExportStore(work), work, requireEnv(spec, "JIRA_BASE_URL"), skipMentions, registry)
                     .importAll();
             return 0;
         }
+    }
+
+    @Command(
+            name = "relink",
+            description = "re-run the cross-reference relink pass without re-importing (e.g. once another "
+                    + "project's tickets have since been migrated)")
+    static class Relink implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Option(
+                names = "--project-repo",
+                paramLabel = "<PREFIX>=<owner/repo>",
+                description = "another Jira project's GitHub repo, for cross-project references (e.g. "
+                        + "GEOT=owner/geotools); repeatable")
+        List<String> projectRepos = List.of();
+
+        @Override
+        public Integer call() throws Exception {
+            WorkDir work = workDir();
+            validate(spec, () -> checkExported(work));
+            String token = requireEnv(spec, "GITHUB_TOKEN");
+            GitHubClient github =
+                    new GitHubClient(token, requireEnv(spec, "GITHUB_OWNER"), requireEnv(spec, "GITHUB_REPO"));
+            ProjectRegistry registry = buildProjectRegistry(spec, token, projectRepos);
+            ExportStore store = new ExportStore(work);
+            new Relinker(
+                            github,
+                            store,
+                            new Ledger(work.migrationLedger()),
+                            new Ledger(work.relinkLedger()),
+                            new Ledger(work.relinkDoneLedger()),
+                            registry,
+                            requireEnv(spec, "JIRA_BASE_URL"))
+                    .relinkAll();
+            return 0;
+        }
+    }
+
+    // Parses repeated "<PREFIX>=<owner/repo>" entries, deduplicating GitHubClient instances by repo so two prefixes
+    // hosted in the same repo (unusual, but possible) do not open a redundant HttpClient.
+    private static ProjectRegistry buildProjectRegistry(CommandSpec spec, String token, List<String> entries) {
+        Map<String, GitHubClient> clientsByRepo = new HashMap<>();
+        Map<String, GitHubClient> byPrefix = new HashMap<>();
+        for (String entry : entries) {
+            int eq = entry.indexOf('=');
+            int slash = eq < 0 ? -1 : entry.indexOf('/', eq + 1);
+            if (eq < 0 || slash < 0) {
+                throw new ParameterException(
+                        spec.commandLine(), "--project-repo must be <PREFIX>=<owner/repo>, got: " + entry);
+            }
+            String prefix = entry.substring(0, eq);
+            String owner = entry.substring(eq + 1, slash);
+            String repo = entry.substring(slash + 1);
+            GitHubClient client =
+                    clientsByRepo.computeIfAbsent(owner + "/" + repo, k -> new GitHubClient(token, owner, repo));
+            byPrefix.put(prefix, client);
+        }
+        return new ProjectRegistry(byPrefix);
     }
 
     @Command(name = "preview", description = "print the Markdown a ticket would produce, without touching GitHub")
