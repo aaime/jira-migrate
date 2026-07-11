@@ -5,6 +5,7 @@
 package io.github.aaime.jiramigrate.transform;
 
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -112,8 +113,10 @@ public class Transformer {
         return fallbackName != null ? fallbackName : accountId;
     }
 
+    // OffsetDateTime.toString() drops the seconds field when it is zero (e.g. "2023-08-23T12:26Z"), which the
+    // GitHub Import API rejects; ISO_OFFSET_DATE_TIME always renders seconds.
     private static String iso(OffsetDateTime d) {
-        return d == null ? null : d.toString();
+        return d == null ? null : d.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
     private static String safe(String s) {

@@ -4,9 +4,11 @@
  */
 package io.github.aaime.jiramigrate.transform;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.time.OffsetDateTime;
 import io.github.aaime.jiramigrate.model.Ticket;
 import org.junit.Test;
 
@@ -39,5 +41,19 @@ public class TransformerTest {
         String body = transformer.transform(t).issue.body;
 
         assertFalse(body.contains("**Links**"));
+    }
+
+    // GitHub's Issue Import API rejects a date-time missing seconds (e.g. "2023-08-23T12:26Z"), which is exactly
+    // what OffsetDateTime.toString() produces when the seconds field is zero.
+    @Test
+    public void testCreatedAtAlwaysIncludesSeconds() {
+        Ticket t = new Ticket();
+        t.key = "GEOS-1";
+        t.summary = "s";
+        t.created = OffsetDateTime.parse("2023-08-23T12:26:00Z");
+
+        String createdAt = transformer.transform(t).issue.createdAt;
+
+        assertEquals("2023-08-23T12:26:00Z", createdAt);
     }
 }
