@@ -194,7 +194,7 @@ public class GitHubClientTest {
                 post(urlPathEqualTo("/repos/o/r/labels")).willReturn(aResponse().withStatus(422)));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        github.createLabel("bug"); // must not throw
+        github.createLabel("bug", "d73a4a"); // must not throw
     }
 
     @Test

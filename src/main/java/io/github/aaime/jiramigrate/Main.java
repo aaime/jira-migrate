@@ -418,7 +418,7 @@ public class Main {
             ImportPayload p = transformer.transform(store.load(key));
             System.out.println("TITLE: " + p.issue.title);
             System.out.println("LABELS: " + p.issue.labels);
-            System.out.println("CLOSED: " + p.issue.closed + "  MILESTONE: " + p.milestoneName);
+            System.out.println("CLOSED: " + p.issue.closed);
             System.out.println("BODY:\n" + p.issue.body);
             System.out.println("\n--- " + p.comments.size() + " COMMENTS ---");
             p.comments.forEach(c -> System.out.println("[" + c.createdAt + "]\n" + c.body + "\n"));

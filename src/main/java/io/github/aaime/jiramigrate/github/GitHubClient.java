@@ -260,32 +260,9 @@ public class GitHubClient {
         return result;
     }
 
-    /** Existing milestones as title -> number, all states, across all pages. */
-    public Map<String, Integer> listMilestones() throws IOException, InterruptedException {
-        Map<String, Integer> result = new LinkedHashMap<>();
-        int page = 1;
-        while (true) {
-            JsonNode arr = getJson(repoPath() + "/milestones?state=all&per_page=100&page=" + page);
-            if (!arr.isArray() || arr.isEmpty()) break;
-            for (JsonNode m : arr)
-                result.put(m.get("title").asText(), m.get("number").asInt());
-            page++;
-        }
-        return result;
-    }
-
-    public int createMilestone(String title) throws IOException, InterruptedException {
-        String payload = Json.MAPPER.writeValueAsString(Map.of("title", title));
-        HttpResponse<String> resp = send(request(repoPath() + "/milestones")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(payload))
-                .build());
-        return Json.MAPPER.readTree(resp.body()).get("number").asInt();
-    }
-
     /** Creates a label, tolerating the 422 that means it already exists. */
-    public void createLabel(String name) throws IOException, InterruptedException {
-        String payload = Json.MAPPER.writeValueAsString(Map.of("name", name, "color", "ededed"));
+    public void createLabel(String name, String colorHex) throws IOException, InterruptedException {
+        String payload = Json.MAPPER.writeValueAsString(Map.of("name", name, "color", colorHex));
         HttpResponse<String> resp = trySend(request(repoPath() + "/labels")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(payload))

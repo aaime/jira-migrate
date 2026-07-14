@@ -36,7 +36,8 @@ the stage again.
    other); two attachments that happen to sanitize to the same asset name are
    grouped up front and always uploaded on the same thread, so they can never
    race each other.
-4. **import** - create milestones and labels, then import each ticket via the
+4. **import** - create labels (color-coded by category - see below), then
+   import each ticket via the
    GitHub Issue Import API. This API suppresses watcher notifications and
    backdates issues to their original Jira date. Runs 6 imports concurrently;
    import order carries no correctness dependency, since a cross-reference to
@@ -191,6 +192,19 @@ JIRA_MIGRATE_WORK=work-geotools java -jar target/jira-migrate.jar relink \
 Interrupt any stage and re-run it: finished work is skipped via the ledgers under
 `work/ledger/`.
 
+## Label colors
+
+Every migrated label is `category: value` (`type: Bug`, `priority: High`,
+`component: WMS`, `fixVersion: 2.28.0`, plus each ticket's own Jira labels
+verbatim). Rather than GitHub's flat default gray, each category gets its own
+color family, and common `type`/`priority` values get a hand-picked color
+close to their usual severity connotation (red for `Bug` or `priority:
+Blocker`, green for `priority: Low`); any other value is shaded
+deterministically within its category's hue, so the same label always gets
+the same color across runs. See
+[Sane GitHub labels](https://medium.com/@dave_lunny/sane-github-labels-c5d2e6004b63)
+for the category-based idea this follows.
+
 ## Work directory layout
 
 ```
@@ -238,7 +252,11 @@ sends mail itself.
   the issue, backdated to the resolution date).
 - Type, priority and components -> labels (`type: Bug`, `priority: High`,
   `component: WMS`), plus any raw Jira labels.
-- fixVersion -> GitHub milestone (created up front from all versions seen).
+- fixVersion -> a `fixVersion: 2.28.0` label per version, not a GitHub
+  milestone: GitHub allows only one milestone per issue, but a GEOS fix
+  routinely backports to several maintained branches (dev/stable/maintenance)
+  at once, so a single "primary" milestone would misrepresent which releases
+  actually carry the fix.
 - Reporter, assignee, dates, resolution and the GEOS id -> a metadata footer in
   the issue body, with a link back to the original Jira ticket.
 

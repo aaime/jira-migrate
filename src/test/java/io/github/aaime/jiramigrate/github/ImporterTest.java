@@ -15,7 +15,6 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import java.nio.file.Path;
@@ -53,11 +52,6 @@ public class ImporterTest {
         // references GEOS-1, which imports first and must relink to its GitHub issue
         two.description = "<p>see <a href=\"" + base + "/browse/GEOS-1\">GEOS-1</a></p>";
         store.save(two);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/milestones"))
-                .willReturn(aResponse().withStatus(201).withBody("{\"number\":7}")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
                 .willReturn(aResponse().withStatus(201).withBody("{}")));
 
@@ -110,9 +104,6 @@ public class ImporterTest {
 
         String statusUrl = base + "/repos/o/r/import/issues/11";
         new Ledger(work.pendingImportLedger()).record("GEOS-1", statusUrl);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
                 .willReturn(aResponse()
                         .withStatus(200)
@@ -144,9 +135,6 @@ public class ImporterTest {
 
         // prior run imported GEOS-1, then submitted GEOS-2 and died before recording its pending URL
         new Ledger(work.migrationLedger()).record("GEOS-1", "42");
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(get(urlPathEqualTo("/search/issues"))
                 .willReturn(aResponse()
                         .withStatus(200)
@@ -173,9 +161,6 @@ public class ImporterTest {
         store.save(one);
 
         new Ledger(work.pendingImportLedger()).record("GEOS-1", base + "/repos/o/r/import/issues/gone");
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/gone"))
                 .willReturn(aResponse().withStatus(404)));
         wire.stubFor(get(urlPathEqualTo("/search/issues"))
@@ -190,42 +175,6 @@ public class ImporterTest {
 
         assertEquals("42", new Ledger(work.migrationLedger()).get("GEOS-1"));
         wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
-    }
-
-    // A milestone already present on GitHub (e.g. left by a prior partial run) must not be recreated.
-    @Test
-    public void testExistingMilestoneIsNotRecreated() throws Exception {
-        String base = "http://localhost:" + wire.port();
-        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
-        ExportStore store = new ExportStore(work);
-
-        Ticket one = new Ticket();
-        one.key = "GEOS-1";
-        one.summary = "first";
-        one.fixVersions.add("2.28.0");
-        store.save(one);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .withQueryParam("page", equalTo("1"))
-                .willReturn(aResponse().withStatus(200).withBody("[{\"title\":\"2.28.0\",\"number\":7}]")));
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .withQueryParam("page", equalTo("2"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
-                .willReturn(aResponse().withStatus(201).withBody("{}")));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
-                .willReturn(
-                        aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
-        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/11"))
-                .willReturn(aResponse()
-                        .withStatus(200)
-                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/42\"}")));
-
-        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
-        newImporter(github, store, work, base).importAll();
-
-        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/milestones")));
-        assertTrue(new Ledger(work.migrationLedger()).done("GEOS-1"));
     }
 
     // GEOS-1 references GEOS-2, a higher (not-yet-imported) id: it must render with the relink placeholder, then the
@@ -249,9 +198,6 @@ public class ImporterTest {
         two.key = "GEOS-2";
         two.summary = "second";
         store.save(two);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
                 .withRequestBody(containing("GEOS-1:"))
                 .willReturn(
@@ -314,9 +260,6 @@ public class ImporterTest {
         one.summary = "first";
         one.description = "<p>see <a href=\"" + base + "/browse/GEOT-99\">GEOT-99</a></p>";
         store.save(one);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
                 .willReturn(
                         aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));
@@ -362,9 +305,6 @@ public class ImporterTest {
         one.key = "GEOS-1";
         one.summary = "first";
         store.save(one);
-
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
                 .willReturn(
                         aResponse().withStatus(202).withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/11\"}")));

@@ -40,8 +40,8 @@ import org.junit.rules.TemporaryFolder;
 /**
  * Full-pipeline test: export a real Jira XML fixture to disk, seed the user map, upload attachments and import, all
  * driving the production classes against a WireMock GitHub. Asserts the payloads GitHub actually received, so it covers
- * parsing, HTML-to-Markdown with the three context rewrites, closed-state mapping, milestone/label creation, ledger
- * idempotency and ascending-order cross-reference relinking in one pass.
+ * parsing, HTML-to-Markdown with the three context rewrites, closed-state mapping, label creation, ledger idempotency
+ * and ascending-order cross-reference relinking in one pass.
  */
 public class MigrationEndToEndTest {
 
@@ -97,15 +97,16 @@ public class MigrationEndToEndTest {
 
         List<LoggedRequest> imports = wire.findAll(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")));
 
-        // GEOS-1: closed with a resolution date, labelled, milestone resolved, inline image rewritten to the asset URL
+        // GEOS-1: closed with a resolution date, labelled (including its fixVersion as a plain label, since GitHub
+        // allows only one milestone per issue but a GEOS fix routinely backports to several branches at once),
+        // inline image rewritten to the asset URL
         JsonNode one = payloadTitled(imports, "GEOS-1:");
         assertEquals("GEOS-1: First ticket", one.at("/issue/title").asText());
         assertTrue(one.at("/issue/closed").asBoolean());
         assertThat(one.at("/issue/closed_at").asText(), startsWith("2026-07-02"));
-        assertEquals(7, one.at("/issue/milestone").asInt());
         List<String> labels = new ArrayList<>();
         one.at("/issue/labels").forEach(l -> labels.add(l.asText()));
-        assertThat(labels, hasItems("type: Bug", "priority: High", "component: WMS"));
+        assertThat(labels, hasItems("type: Bug", "priority: High", "component: WMS", "fixVersion: 2.28.0"));
         assertThat(one.at("/issue/body").asText(), containsString(base + "/dl/GEOS-1-shot.png"));
         assertThat(one.at("/comments/0/body").asText(), containsString("Fixed in trunk"));
 
@@ -151,10 +152,6 @@ public class MigrationEndToEndTest {
                         .withStatus(201)
                         .withBody("{\"browser_download_url\":\"" + base + "/dl/GEOS-1-shot.png\"}")));
 
-        wire.stubFor(get(urlPathMatching("/repos/o/r/milestones.*"))
-                .willReturn(aResponse().withStatus(200).withBody("[]")));
-        wire.stubFor(post(urlPathEqualTo("/repos/o/r/milestones"))
-                .willReturn(aResponse().withStatus(201).withBody("{\"number\":7}")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
                 .willReturn(aResponse().withStatus(201).withBody("{}")));
 

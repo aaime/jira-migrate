@@ -4,16 +4,13 @@
  */
 package io.github.aaime.jiramigrate.transform;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Request body for the GitHub Issue Import API ({@code POST /repos/{owner}/{repo}/import/issues}). Serialized as-is
- * except for {@link #milestoneName}, which the importer resolves to a milestone number on {@link Issue#milestone}
- * before the call.
+ * Request body for the GitHub Issue Import API ({@code POST /repos/{owner}/{repo}/import/issues}).
  *
  * @see <a href="https://gist.github.com/jonmagic/5282384165e0f86ef105">Issue Import API</a>
  */
@@ -22,9 +19,6 @@ public class ImportPayload {
 
     public Issue issue = new Issue();
     public List<Comment> comments = new ArrayList<>();
-
-    @JsonIgnore
-    public String milestoneName; // fixVersion, resolved to a number at import time
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class Issue {
@@ -38,7 +32,6 @@ public class ImportPayload {
         public String closedAt;
 
         public Boolean closed;
-        public Integer milestone;
         public List<String> labels = new ArrayList<>();
     }
 

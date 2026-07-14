@@ -43,7 +43,6 @@ public class Transformer {
         }
         p.issue.labels = labels(t);
         p.issue.body = body(t);
-        p.milestoneName = t.fixVersions.isEmpty() ? null : t.fixVersions.get(0);
         for (Ticket.Comment c : t.comments) {
             ImportPayload.Comment ic = new ImportPayload.Comment();
             ic.createdAt = iso(c.created);
@@ -93,14 +92,15 @@ public class Transformer {
         return b.toString();
     }
 
-    // Only the first fixVersion becomes the milestone (GitHub allows one per issue); any additional ones are still
-    // migrated, as a label, so they are not silently lost.
+    // Every fixVersion becomes a label, not just the first: GitHub issues support only one milestone, but a GEOS
+    // fix routinely backports to several maintained branches (dev/stable/maintenance) at once, so picking one
+    // "primary" version would misrepresent which releases actually carry the fix.
     public static List<String> labels(Ticket t) {
         List<String> labels = new ArrayList<>();
         if (t.type != null) labels.add("type: " + t.type);
         if (t.priority != null) labels.add("priority: " + t.priority);
         for (String c : t.components) labels.add("component: " + c);
-        for (int i = 1; i < t.fixVersions.size(); i++) labels.add("fixVersion: " + t.fixVersions.get(i));
+        for (String v : t.fixVersions) labels.add("fixVersion: " + v);
         labels.addAll(t.labels);
         return labels;
     }

@@ -6,11 +6,9 @@ package io.github.aaime.jiramigrate.github;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,14 +23,16 @@ import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.export.JiraCommentClient;
 import io.github.aaime.jiramigrate.model.Ticket;
 import io.github.aaime.jiramigrate.transform.ImportPayload;
+import io.github.aaime.jiramigrate.transform.LabelColors;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
 import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
 
 /**
  * Drives the GitHub Issue Import API over every exported ticket, recording each issue's resulting number in the
- * migration ledger, which makes the whole pass idempotent and restartable. Milestones and labels are created up front
- * (sequentially; the resulting map is read-only for the rest of the run).
+ * migration ledger, which makes the whole pass idempotent and restartable. Labels are created up front, sequentially.
+ * There are no GitHub milestones: a GEOS fix routinely backports to several maintained branches at once, and GitHub
+ * allows only one milestone per issue, so every fixVersion is a label instead (see {@link Transformer#labels}).
  *
  * <p>Imports run on a small fixed thread pool: a cross-reference to a ticket not yet imported - whether it is a genuine
  * forward reference, a sibling still in flight on another thread, or a ticket that belongs to another project
@@ -115,7 +115,7 @@ public class Importer {
     }
 
     public void importAll() throws IOException, InterruptedException {
-        Map<String, Integer> milestones = createMilestonesAndLabels();
+        createLabels();
         // A prior run left progress: an import may have been submitted but died before its pending URL was recorded, so
         // before resubmitting we look for an already-created issue by title. On a clean first run this never fires.
         boolean resuming = !migrationLedger.isEmpty() || !pendingLedger.isEmpty();
@@ -135,7 +135,7 @@ public class Importer {
             List<Future<Void>> futures = new ArrayList<>();
             for (Ticket t : pending) {
                 futures.add(pool.submit(() -> {
-                    importOne(t, milestones, resuming);
+                    importOne(t, resuming);
                     int count = done.incrementAndGet();
                     if (count % 100 == 0) System.out.println("imported " + count + " issues");
                     return null;
@@ -154,8 +154,7 @@ public class Importer {
         return new Relinker(github, store, migrationLedger, relinkLedger, relinkDoneLedger, registry, jiraBrowseBase);
     }
 
-    private void importOne(Ticket t, Map<String, Integer> milestones, boolean resuming)
-            throws IOException, InterruptedException {
+    private void importOne(Ticket t, boolean resuming) throws IOException, InterruptedException {
         String statusUrl = pendingLedger.get(t.key);
         if (statusUrl == null && resuming) {
             int existing = github.findIssueByTitlePrefix(t.key);
@@ -166,9 +165,6 @@ public class Importer {
         }
         if (statusUrl == null) {
             ImportPayload payload = transformer.transform(t);
-            if (payload.milestoneName != null) {
-                payload.issue.milestone = milestones.get(payload.milestoneName);
-            }
             statusUrl = github.startImport(Json.MAPPER.writeValueAsString(payload));
             // Recorded before polling: a crash mid-poll re-polls this URL on restart, never resubmits the import.
             pendingLedger.record(t.key, statusUrl);
@@ -238,21 +234,15 @@ public class Importer {
         return null;
     }
 
-    // Single pre-pass: collect every fixVersion and label in one read of the export, then create the milestones and
-    // labels the import references. The per-ticket load in importAll is unavoidable; this avoids two extra full scans.
-    private Map<String, Integer> createMilestonesAndLabels() throws IOException, InterruptedException {
-        Set<String> versions = new LinkedHashSet<>();
+    // Single pre-pass: collect every label in one read of the export, then create them all up front. The per-ticket
+    // load in importAll is unavoidable; this avoids an extra full scan. Every fixVersion is a label (see
+    // Transformer.labels), not a milestone: GitHub allows only one milestone per issue, but a GEOS fix routinely
+    // backports to several maintained branches at once.
+    private void createLabels() throws IOException, InterruptedException {
         Set<String> labels = new LinkedHashSet<>();
         for (String key : store.keys()) {
-            Ticket t = store.load(key);
-            versions.addAll(t.fixVersions);
-            labels.addAll(Transformer.labels(t));
+            labels.addAll(Transformer.labels(store.load(key)));
         }
-        Map<String, Integer> byTitle = new HashMap<>(github.listMilestones());
-        for (String v : versions) {
-            if (!byTitle.containsKey(v)) byTitle.put(v, github.createMilestone(v));
-        }
-        for (String name : labels) github.createLabel(name);
-        return byTitle;
+        for (String name : labels) github.createLabel(name, LabelColors.colorFor(name));
     }
 }
