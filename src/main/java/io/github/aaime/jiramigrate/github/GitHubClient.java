@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import io.github.aaime.jiramigrate.HttpRetry;
 import io.github.aaime.jiramigrate.Json;
 
 /**
@@ -29,8 +30,6 @@ import io.github.aaime.jiramigrate.Json;
  * rate limits by sleeping on the {@code Retry-After} header and retrying.
  */
 public class GitHubClient {
-
-    private static final int MAX_RETRIES = 5;
 
     // Import polling backoff; package-private so tests can shrink the waits. A slow but healthy import is bounded
     // by wall-clock budget, not a fixed attempt count.
@@ -40,6 +39,7 @@ public class GitHubClient {
 
     private final HttpClient http =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+    private final HttpRetry retry = new HttpRetry(http);
     private final String token;
     private final String owner;
     private final String repo;
@@ -346,7 +346,7 @@ public class GitHubClient {
             if (System.nanoTime() >= deadline) {
                 throw new IOException("Import did not settle within budget: " + statusUrl);
             }
-            Thread.sleep(retryAfterMillis(resp, wait));
+            Thread.sleep(HttpRetry.retryAfterMillis(resp, wait));
             wait = Math.min(wait * 2, pollMaxWaitMillis);
         }
     }
@@ -378,6 +378,7 @@ public class GitHubClient {
     HttpRequest.Builder request(String path) {
         String url = path.startsWith("http") ? path : apiBase + path;
         return HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofMinutes(2))
                 .header("Authorization", "Bearer " + token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28");
@@ -394,59 +395,6 @@ public class GitHubClient {
     // Sends with rate-limit retry but returns the response as-is, so callers can
     // treat an expected status (e.g. 404 for a missing release) without an exception.
     HttpResponse<String> trySend(HttpRequest req) throws IOException, InterruptedException {
-        for (int attempt = 0; ; attempt++) {
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-            if (attempt < MAX_RETRIES) {
-                if (isRateLimited(resp)) {
-                    sleepForRetry(resp);
-                    continue;
-                }
-                if (isServerError(resp)) {
-                    Thread.sleep(serverErrorBackoffMillis(attempt));
-                    continue;
-                }
-            }
-            return resp;
-        }
-    }
-
-    // GitHub also returns 403 for permission/scope/SSO failures, which retrying cannot fix. A real throttle carries
-    // Retry-After, an exhausted x-ratelimit-remaining, or a secondary-rate-limit body; a 429 is always a throttle.
-    private static boolean isRateLimited(HttpResponse<String> resp) {
-        int code = resp.statusCode();
-        if (code == 429) return true;
-        if (code != 403) return false;
-        return resp.headers().firstValue("Retry-After").isPresent()
-                || resp.headers()
-                        .firstValue("x-ratelimit-remaining")
-                        .filter("0"::equals)
-                        .isPresent()
-                || (resp.body() != null && resp.body().contains("secondary rate limit"));
-    }
-
-    // Transient upstream failures (bad gateway, unavailable, timeout) are worth a bounded retry; a long-running
-    // migration should not die on a single GitHub blip.
-    private static boolean isServerError(HttpResponse<String> resp) {
-        int code = resp.statusCode();
-        return code == 502 || code == 503 || code == 504;
-    }
-
-    private static long serverErrorBackoffMillis(int attempt) {
-        return Duration.ofSeconds(1L << attempt).toMillis();
-    }
-
-    private void sleepForRetry(HttpResponse<String> resp) throws InterruptedException {
-        Thread.sleep(retryAfterMillis(resp, Duration.ofSeconds(60).toMillis()));
-    }
-
-    // Retry-After may be delta-seconds or an HTTP-date (RFC 7231 section 7.1.3). We only honor the numeric seconds
-    // form;
-    // a date (or any non-numeric value) falls back to the caller's backoff rather than crashing a long-running job.
-    private static long retryAfterMillis(HttpResponse<?> resp, long fallbackMillis) {
-        return resp.headers()
-                .firstValue("Retry-After")
-                .filter(s -> !s.isBlank() && s.chars().allMatch(Character::isDigit))
-                .map(s -> Duration.ofSeconds(Long.parseLong(s)).toMillis())
-                .orElse(fallbackMillis);
+        return retry.send(req, HttpResponse.BodyHandlers.ofString());
     }
 }
