@@ -240,9 +240,8 @@ public class Importer {
     }
 
     /**
-     * Collects every label in one read of the export and creates them all up front, sequentially. Every fixVersion is a
-     * label (see {@link Transformer#labels}), not a milestone: GitHub allows only one milestone per issue, but a GEOS
-     * fix routinely backports to several maintained branches at once.
+     * Collects every label in one read of the export and creates them all up front, sequentially; see
+     * {@link Transformer#labels} for why every fixVersion becomes a label.
      */
     private void createLabels() throws IOException, InterruptedException {
         Set<String> labels = new LinkedHashSet<>();
