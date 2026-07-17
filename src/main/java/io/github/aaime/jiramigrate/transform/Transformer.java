@@ -26,12 +26,14 @@ public class Transformer {
     private final UnaryOperator<String> accountDisplay; // accountid -> "@login" or display name
     private final MarkupConverter converter;
 
+    /** @param accountDisplay resolves a Jira account id to a {@code @mention} or display name; may return null */
     public Transformer(String jiraBaseUrl, UnaryOperator<String> accountDisplay, MarkupConverter converter) {
         this.jiraBrowseBase = Urls.stripTrailingSlash(jiraBaseUrl) + "/browse";
         this.accountDisplay = accountDisplay;
         this.converter = converter;
     }
 
+    /** Maps a ticket to the import payload: title, closed state, labels, body, and comments. */
     public ImportPayload transform(Ticket t) {
         ImportPayload p = new ImportPayload();
         p.issue.title = t.key + ": " + safe(t.summary);
@@ -92,9 +94,12 @@ public class Transformer {
         return b.toString();
     }
 
-    // Every fixVersion becomes a label, not just the first: GitHub issues support only one milestone, but a GEOS
-    // fix routinely backports to several maintained branches (dev/stable/maintenance) at once, so picking one
-    // "primary" version would misrepresent which releases actually carry the fix.
+    /**
+     * Every label for a ticket: type, priority, components, and one per fixVersion, plus its own labels. Every
+     * fixVersion becomes a label, not just the first, because GitHub issues support only one milestone but a GEOS fix
+     * routinely backports to several maintained branches at once, so a single "primary" version would misrepresent
+     * which releases actually carry the fix.
+     */
     public static List<String> labels(Ticket t) {
         List<String> labels = new ArrayList<>();
         if (t.type != null) labels.add("type: " + t.type);
@@ -105,7 +110,7 @@ public class Transformer {
         return labels;
     }
 
-    // Prefer the mapped GitHub identity; fall back to the display name, then the raw account.
+    /** Prefers the mapped GitHub identity, falling back to the display name, then the raw account. */
     private String display(String accountId, String fallbackName) {
         if (accountId == null) return "unknown";
         String mapped = accountDisplay.apply(accountId);
@@ -113,8 +118,10 @@ public class Transformer {
         return fallbackName != null ? fallbackName : accountId;
     }
 
-    // OffsetDateTime.toString() drops the seconds field when it is zero (e.g. "2023-08-23T12:26Z"), which the
-    // GitHub Import API rejects; ISO_OFFSET_DATE_TIME always renders seconds.
+    /**
+     * ISO offset date-time, always with seconds (null in, null out). {@code OffsetDateTime.toString()} drops the
+     * seconds field when it is zero (e.g. "2023-08-23T12:26Z"), which the GitHub Import API rejects.
+     */
     private static String iso(OffsetDateTime d) {
         return d == null ? null : d.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }

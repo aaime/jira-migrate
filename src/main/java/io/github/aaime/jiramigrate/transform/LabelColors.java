@@ -20,6 +20,7 @@ public final class LabelColors {
 
     private LabelColors() {}
 
+    /** Six-digit hex color (no leading #) for a label, keyed off its {@code category: value} prefix. */
     public static String colorFor(String label) {
         int colon = label.indexOf(':');
         if (colon < 0) return hashColor(label, 210f, 0.12f);
@@ -57,8 +58,10 @@ public final class LabelColors {
         };
     }
 
-    // Same hue/saturation for every value in a category (so they read as a family), brightness nudged
-    // deterministically by the value's hash so distinct values are still visually distinguishable.
+    /**
+     * Fixed hue and saturation (so a category reads as a family), with brightness nudged deterministically by the
+     * value's hash so distinct values stay visually distinguishable.
+     */
     private static String hashColor(String value, float hue, float saturation) {
         float brightness = 0.65f + (Math.floorMod(value.hashCode(), 20) / 100f); // 0.65..0.84
         int rgb = Color.HSBtoRGB(hue / 360f, saturation, brightness) & 0xFFFFFF;

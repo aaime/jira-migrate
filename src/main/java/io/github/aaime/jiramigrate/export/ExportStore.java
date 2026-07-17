@@ -20,13 +20,14 @@ import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
- * On-disk ticket store: one JSON file per GEOS id under {@code tickets/}, plus a {@code sync-state.json} holding the
- * newest {@code updated} timestamp seen. The store is the source of truth for every later stage and survives restarts.
+ * On-disk ticket store: one JSON file per GEOS id under {@code tickets/}, plus an accounts directory file. The store is
+ * the source of truth for every later stage and survives restarts.
  */
 public class ExportStore {
 
     private final WorkDir work;
 
+    /** Binds the store to the given work directory layout. */
     public ExportStore(WorkDir work) {
         this.work = work;
     }
@@ -53,13 +54,16 @@ public class ExportStore {
             Map<String, String> merged = loadAccounts();
             merged.putAll(accounts);
             Path file = work.accountsFile();
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             Files.createDirectories(file.getParent());
-            Files.write(file, Json.MAPPER.writeValueAsBytes(merged));
+            Files.write(tmp, Json.MAPPER.writeValueAsBytes(merged));
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write accounts", e);
         }
     }
 
+    /** Current accountid to display name directory, empty when none is on disk yet. */
     public Map<String, String> loadAccounts() {
         Path f = work.accountsFile();
         if (!Files.exists(f)) return new HashMap<>();
@@ -70,6 +74,7 @@ public class ExportStore {
         }
     }
 
+    /** Reads back the ticket stored under {@code key}. */
     public Ticket load(String key) {
         try {
             return Json.MAPPER.readValue(Files.readAllBytes(work.ticketFile(key)), Ticket.class);

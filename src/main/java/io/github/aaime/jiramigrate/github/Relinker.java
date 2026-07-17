@@ -36,6 +36,7 @@ public class Relinker {
     private final String jiraBrowseBase;
     private final Map<String, Integer> externalCache = new HashMap<>();
 
+    /** Builds a relinker over the ledgers the import pass populated, plus the registry for cross-project lookups. */
     public Relinker(
             GitHubClient github,
             ExportStore store,
@@ -53,6 +54,9 @@ public class Relinker {
         this.jiraBrowseBase = jiraBrowseBase;
     }
 
+    /**
+     * Patches every placeholder-bearing issue whose references now resolve; leaves the rest pending for a later run.
+     */
     public void relinkAll() throws IOException, InterruptedException {
         int patched = 0;
         int stillPending = 0;
@@ -98,8 +102,10 @@ public class Relinker {
         return new RelinkResult(out.toString(), fullyResolved);
     }
 
-    // Null means unresolved for now: either an in-project ticket not yet imported (rare - relinkAll runs after the
-    // whole import loop), or a cross-project ticket whose project has not been imported at all yet.
+    /**
+     * The GitHub issue URL for {@code key}, or null when unresolved for now: an in-project ticket not yet imported
+     * (rare, relinkAll runs after the whole import loop), or a cross-project ticket whose project is not imported yet.
+     */
     private String resolve(String key) throws IOException, InterruptedException {
         if (migrationLedger.done(key)) return issueUrl(github, migrationLedger.get(key));
         GitHubClient external = registry.clientFor(key);

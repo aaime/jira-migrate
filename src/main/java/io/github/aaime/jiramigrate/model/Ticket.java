@@ -42,12 +42,14 @@ public class Ticket {
     public List<Attachment> attachments = new ArrayList<>();
     public List<WebLink> webLinks = new ArrayList<>();
 
+    /** A single Jira comment, with raw Jira markup preserved. */
     public static class Comment {
         public String author; // jira account
         public OffsetDateTime created;
         public String body; // raw Jira markup
     }
 
+    /** A single Jira attachment, with the source URL to download it from. */
     public static class Attachment {
         public String id; // jira attachment id
         public String filename; // original name

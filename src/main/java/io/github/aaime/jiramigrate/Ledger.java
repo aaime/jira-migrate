@@ -24,6 +24,7 @@ public class Ledger {
     private final Path file;
     private final Map<String, String> entries;
 
+    /** Loads existing entries from {@code file}, or starts empty when it does not exist yet. */
     public Ledger(Path file) {
         this.file = file;
         this.entries = load(file);
@@ -38,14 +39,17 @@ public class Ledger {
         }
     }
 
+    /** True once {@code key} has been recorded, meaning its step already completed. */
     public boolean done(String key) {
         return entries.containsKey(key);
     }
 
+    /** True when no entry has been recorded yet. */
     public boolean isEmpty() {
         return entries.isEmpty();
     }
 
+    /** Value recorded for {@code key}, or null if none. */
     public String get(String key) {
         return entries.get(key);
     }

@@ -40,10 +40,10 @@ public class JiraExporter {
     // an interrupted run redoes at most this many tickets. Package-private so tests can shrink it.
     int pageSize = 100;
 
-    // Issue key prefix (e.g. "GEOT") enabling keyset paging; null falls back to pager/start offset paging.
+    /** Issue key prefix (e.g. "GEOT") enabling keyset paging; null falls back to pager/start offset paging. */
     public String keyPrefix;
 
-    // Optional resume ledger (jql -> cursor); null disables resume (e.g. tests, bulk-xml-file mode).
+    /** Optional resume ledger (jql -> cursor); null disables resume (e.g. tests, bulk-xml-file mode). */
     public Ledger progress;
 
     // Cooldown before re-attempting a ticket's web links after the per-request retries are exhausted; package-private
@@ -55,10 +55,12 @@ public class JiraExporter {
     private final BulkXmlParser parser;
     private final JiraRemoteLinkClient remoteLinkClient; // null: web links are not fetched (e.g. bulk-xml-file mode)
 
+    /** Builds an exporter that does not fetch web links. */
     public JiraExporter(String jiraBaseUrl, JiraDownloader downloader, BulkXmlParser parser) {
         this(jiraBaseUrl, downloader, parser, null);
     }
 
+    /** Builds an exporter; a null {@code remoteLinkClient} disables web link fetching. */
     public JiraExporter(
             String jiraBaseUrl,
             JiraDownloader downloader,
@@ -115,12 +117,16 @@ public class JiraExporter {
         return Integer.parseInt(key.substring(key.lastIndexOf('-') + 1));
     }
 
-    // Web links must not be lost to a transient throttle, so a ticket whose per-request retries are exhausted is not
-    // skipped: we sleep a cooldown (letting Jira's rate-limit window clear) and try it again, indefinitely. A run can
-    // still be interrupted safely - the resume ledger picks up the current page next time.
-    //
-    // Consumer<Ticket> cannot declare checked exceptions, so an InterruptedException is carried out of the parser.parse
-    // lambda via RemoteLinkFetchException for fetchAll to rethrow.
+    /**
+     * Fetches a ticket's web links, retrying indefinitely across a cooldown so a transient throttle never drops them.
+     *
+     * <p>Web links must not be lost to a transient throttle, so a ticket whose per-request retries are exhausted is not
+     * skipped: we sleep a cooldown (letting Jira's rate-limit window clear) and try it again, indefinitely. A run can
+     * still be interrupted safely - the resume ledger picks up the current page next time.
+     *
+     * <p>Consumer&lt;Ticket&gt; cannot declare checked exceptions, so an InterruptedException is carried out of the
+     * parser.parse lambda via RemoteLinkFetchException for fetchAll to rethrow.
+     */
     private void fetchWebLinks(Ticket t) {
         for (long attempt = 1; ; attempt++) {
             try {

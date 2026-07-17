@@ -50,6 +50,7 @@ public class AttachmentUploader {
     private final Ledger ledger;
     private final String releaseTag;
 
+    /** Uploads into a chain of releases based at {@code releaseTag}, recording results in {@code ledger}. */
     public AttachmentUploader(
             GitHubClient github,
             JiraDownloader downloader,
@@ -99,6 +100,7 @@ public class AttachmentUploader {
         }
     }
 
+    /** Downloads and re-hosts every not-yet-recorded attachment; idempotent through the ledger, safe to restart. */
     public void uploadAll() throws IOException, InterruptedException {
         ReleaseRotator releases = new ReleaseRotator(github, releaseTag);
         Map<String, List<Pending>> byAssetName = new LinkedHashMap<>();

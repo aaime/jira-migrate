@@ -35,6 +35,7 @@ public class UserMap {
     private final Path file;
     private final Map<String, UserMapping> byAccount = new LinkedHashMap<>();
 
+    /** Loads the map from {@code file} if it exists; starts empty otherwise. */
     public UserMap(Path file) {
         this.file = file;
         load();
@@ -73,8 +74,10 @@ public class UserMap {
         return m.displayName != null && !m.displayName.isBlank();
     }
 
-    // Comment-only authors carry no name in the bulk XML; if the CSV backfill did not reach them either, render a
-    // stable synthetic label rather than the opaque Jira account id.
+    /**
+     * Stable synthetic label for an account with no name (a comment-only author absent from the bulk XML and not
+     * reached by the CSV backfill), rather than exposing the opaque Jira account id.
+     */
     private static String synthetic(String accountId) {
         return "Jira user " + accountId;
     }
@@ -150,6 +153,7 @@ public class UserMap {
         return name.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     }
 
+    /** Writes the map back to its file as {@code users.yml}, creating parent directories as needed. */
     public void save() {
         List<UserMapping> rows = new ArrayList<>(byAccount.values());
         try {
@@ -160,10 +164,12 @@ public class UserMap {
         }
     }
 
+    /** Total number of mapped accounts. */
     public int size() {
         return byAccount.size();
     }
 
+    /** Number of accounts with a confirmed GitHub identity. */
     public long confirmedCount() {
         return byAccount.values().stream().filter(m -> m.confirmed).count();
     }

@@ -59,14 +59,12 @@ public class Importer {
     private final String jiraBrowseBase;
     private final JiraCommentClient breadcrumbClient;
 
+    /** Imports with mentions enabled, no cross-project registry, and no Jira breadcrumb. */
     public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl) {
         this(github, store, work, jiraBaseUrl, false, ProjectRegistry.EMPTY);
     }
 
-    public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl, boolean skipMentions) {
-        this(github, store, work, jiraBaseUrl, skipMentions, ProjectRegistry.EMPTY);
-    }
-
+    /** Imports with the given mention and cross-project settings, but no Jira breadcrumb. */
     public Importer(
             GitHubClient github,
             ExportStore store,
@@ -78,6 +76,8 @@ public class Importer {
     }
 
     /**
+     * Fully configured importer.
+     *
      * @param skipMentions when true the user map is used only to resolve display names, never {@code @mentions}, so the
      *     migration can run without confirmed identities (or before consent is gathered)
      * @param registry other projects' repos, for cross-project references (e.g. a GEOS ticket linking to a GEOT one)
@@ -114,6 +114,7 @@ public class Importer {
         this.transformer = new Transformer(jiraBaseUrl, display, converter);
     }
 
+    /** Imports every not-yet-migrated ticket, then runs the relink pass; idempotent and restartable via the ledgers. */
     public void importAll() throws IOException, InterruptedException {
         createLabels();
         // A prior run left progress: an import may have been submitted but died before its pending URL was recorded, so
@@ -178,8 +179,10 @@ public class Importer {
         postBreadcrumb(t.key, issueNumber);
     }
 
-    // Best-effort: a Jira-side write failure (e.g. the ticket was locked or archived since export) must not fail
-    // the migration itself, so it is logged and skipped rather than propagated.
+    /**
+     * Posts a "migrated to GitHub" comment back on the Jira issue; best-effort, a Jira-side write failure (e.g. the
+     * ticket was locked or archived since export) is logged and skipped rather than propagated.
+     */
     private void postBreadcrumb(String key, int issueNumber) {
         if (breadcrumbClient == null || breadcrumbLedger.done(key)) return;
         String url = "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + issueNumber;
@@ -194,8 +197,10 @@ public class Importer {
         }
     }
 
-    // A forward reference is one to a ticket that is part of this export but was not yet imported when t was
-    // transformed; it rendered with the relink placeholder and needs the second pass.
+    /**
+     * True when {@code t} holds a placeholder for a ticket in this export not yet imported when it was transformed, so
+     * it rendered with the relink placeholder and needs the second pass.
+     */
     private boolean hasForwardReference(Ticket t) {
         if (referencesPlaceholder(t.description)) return true;
         for (Ticket.Comment c : t.comments) {
@@ -212,7 +217,7 @@ public class Importer {
         return false;
     }
 
-    // Poll the import; if the status URL has expired since a prior run, find the already-created issue by title.
+    /** Polls the import; if the status URL has expired since a prior run, finds the already-created issue by title. */
     private int resolveNumber(String key, String statusUrl) throws IOException, InterruptedException {
         try {
             return github.pollImport(statusUrl);
@@ -223,10 +228,10 @@ public class Importer {
         }
     }
 
-    // Live cross-reference target: an already-imported issue links directly. A forward reference (to a ticket in
-    // this export, or in another project the registry knows about, not yet imported) gets a placeholder that
-    // Relinker replaces once it resolves; a reference to something outside both (e.g. an untracked project) is
-    // left as its Jira browse link.
+    /**
+     * Live cross-reference target for {@code key}: the GitHub issue URL if already imported, a relink placeholder if it
+     * is a forward reference within this export or a registry-known project, or null to leave the Jira browse link.
+     */
     private String migratedIssueUrl(String key) {
         if (migrationLedger.done(key))
             return "https://github.com/" + github.owner() + "/" + github.repo() + "/issues/" + migrationLedger.get(key);
@@ -234,10 +239,11 @@ public class Importer {
         return null;
     }
 
-    // Single pre-pass: collect every label in one read of the export, then create them all up front. The per-ticket
-    // load in importAll is unavoidable; this avoids an extra full scan. Every fixVersion is a label (see
-    // Transformer.labels), not a milestone: GitHub allows only one milestone per issue, but a GEOS fix routinely
-    // backports to several maintained branches at once.
+    /**
+     * Collects every label in one read of the export and creates them all up front, sequentially. Every fixVersion is a
+     * label (see {@link Transformer#labels}), not a milestone: GitHub allows only one milestone per issue, but a GEOS
+     * fix routinely backports to several maintained branches at once.
+     */
     private void createLabels() throws IOException, InterruptedException {
         Set<String> labels = new LinkedHashSet<>();
         for (String key : store.keys()) {

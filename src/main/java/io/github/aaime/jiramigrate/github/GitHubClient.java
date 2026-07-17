@@ -52,6 +52,7 @@ public class GitHubClient {
     // name collision, which burns the primary rate limit budget fast under concurrent uploads.
     private final Map<Long, ConcurrentHashMap<String, JsonNode>> assetsByRelease = new ConcurrentHashMap<>();
 
+    /** Client against the public GitHub API and upload hosts for {@code owner/repo}. */
     public GitHubClient(String token, String owner, String repo) {
         this(token, owner, repo, "https://api.github.com", "https://uploads.github.com");
     }
@@ -199,7 +200,7 @@ public class GitHubClient {
                 .build();
         HttpResponse<byte[]> resp;
         try {
-            resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            resp = retry.send(req, HttpResponse.BodyHandlers.ofByteArray());
         } catch (IOException e) {
             throw new IOException("Cannot download release asset " + assetId + " for content check", e);
         }
@@ -236,10 +237,11 @@ public class GitHubClient {
         return releaseAssets(releaseId).size();
     }
 
-    // Follows the "Link: rel=next" header GitHub returns, rather than assuming a fixed page/per_page contract; a
-    // release with over 100 assets otherwise silently truncates this scan to the first page. Loaded once per release
-    // and cached; a race between two callers loading the same release concurrently just means the scan runs twice,
-    // with the second result discarded, which is far cheaper than rescanning on every upload.
+    /**
+     * Asset-name -> asset json for {@code releaseId}, loaded once and cached; follows the {@code Link: rel=next} header
+     * across all pages, so a release with over 100 assets is not silently truncated to the first page. A race between
+     * two callers loading the same release just runs the scan twice and discards the second result.
+     */
     private ConcurrentHashMap<String, JsonNode> releaseAssets(long releaseId) throws IOException, InterruptedException {
         ConcurrentHashMap<String, JsonNode> cached = assetsByRelease.get(releaseId);
         if (cached != null) return cached;
@@ -273,10 +275,12 @@ public class GitHubClient {
         if (cached != null) cached.remove(assetName);
     }
 
+    /** The repo owner (user or org). */
     public String owner() {
         return owner;
     }
 
+    /** The repo name. */
     public String repo() {
         return repo;
     }
@@ -319,10 +323,12 @@ public class GitHubClient {
         }
     }
 
+    /** Current body of issue {@code number}, empty string if it has none. */
     public String getIssueBody(int number) throws IOException, InterruptedException {
         return getJson(repoPath() + "/issues/" + number).path("body").asText("");
     }
 
+    /** Replaces the body of issue {@code number}. */
     public void updateIssueBody(int number, String body) throws IOException, InterruptedException {
         send(patch(repoPath() + "/issues/" + number, Map.of("body", body)));
     }
@@ -341,6 +347,7 @@ public class GitHubClient {
         return result;
     }
 
+    /** Replaces the body of an issue comment. */
     public void updateComment(long commentId, String body) throws IOException, InterruptedException {
         send(patch(repoPath() + "/issues/comments/" + commentId, Map.of("body", body)));
     }
@@ -439,8 +446,10 @@ public class GitHubClient {
         return resp;
     }
 
-    // Sends with rate-limit retry but returns the response as-is, so callers can
-    // treat an expected status (e.g. 404 for a missing release) without an exception.
+    /**
+     * Sends with rate-limit retry and returns the response as-is (no status check), so callers can handle an expected
+     * status such as 404 for a missing release without an exception.
+     */
     HttpResponse<String> trySend(HttpRequest req) throws IOException, InterruptedException {
         return retry.send(req, HttpResponse.BodyHandlers.ofString());
     }

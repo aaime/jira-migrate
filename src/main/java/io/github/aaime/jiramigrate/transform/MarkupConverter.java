@@ -53,6 +53,7 @@ public class MarkupConverter {
         this.issueRefResolver = issueRefResolver;
     }
 
+    /** Converts Jira HTML to GitHub-flavoured Markdown; empty string for null or blank input. */
     public String toMarkdown(String html) {
         if (html == null || html.isBlank()) return "";
         Document doc = Jsoup.parseBodyFragment(html);

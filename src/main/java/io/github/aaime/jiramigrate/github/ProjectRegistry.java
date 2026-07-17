@@ -18,6 +18,7 @@ public class ProjectRegistry {
 
     private final Map<String, GitHubClient> byPrefix;
 
+    /** Builds a registry from Jira project prefix to the client for that project's target repo. */
     public ProjectRegistry(Map<String, GitHubClient> byPrefix) {
         this.byPrefix = byPrefix;
     }
@@ -28,6 +29,7 @@ public class ProjectRegistry {
         return dash < 0 ? key : key.substring(0, dash);
     }
 
+    /** True when this registry has an entry for {@code key}'s project prefix. */
     public boolean knows(String key) {
         return byPrefix.containsKey(prefixOf(key));
     }
