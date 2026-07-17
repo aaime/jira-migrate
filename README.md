@@ -92,6 +92,10 @@ JIRA_MIGRATE_WORK=work-geoserver import --project-repo GEOT=osgeo/geotools-issue
 JIRA_MIGRATE_WORK=work-geotools relink --project-repo GEOS=osgeo/geoserver-issues
 ```
 
+A ready-to-run version of this exact three-stage sequence (fetching both
+exports directly from Jira) is in
+[`examples/migrate-geotools-geoserver.sh`](examples/migrate-geotools-geoserver.sh).
+
 ## Requirements
 
 - Java 17+ and Maven (the build uses `mvnd`, plain `mvn` works too).
@@ -141,15 +145,35 @@ to disk.
 ## Fetching the export directly from Jira
 
 Jira Cloud's XML export view caps a single request at 1000 issues, too small
-for a GEOS-sized project (11k+ tickets). Omit `<bulk-xml>` and the tool pages
-through the project itself instead, 1000 issues at a time, using `JIRA_EMAIL` /
-`JIRA_TOKEN` for auth:
+for a GEOS-sized project (11k+ tickets), and that cap is the total addressable
+window: paging by offset (`pager/start`) simply `500`s once you ask past the
+1000th issue, so an offset never reaches a large project. Omit `<bulk-xml>` and
+`--project` instead pages by **issue key** - each request asks for
+`key > <PREFIX>-<lastSeen> ORDER BY key ASC` at offset zero, moving a cursor
+over the keys - which has no such ceiling. Auth is `JIRA_EMAIL` / `JIRA_TOKEN`:
 
 ```bash
 java -jar target/jira-migrate.jar export --project GEOS
-# or a fully custom query, overriding --project entirely:
+# or a fully custom query; note --jql is paged by offset and so is limited to
+# the first ~1000 issues of that query (the view's addressable window):
 java -jar target/jira-migrate.jar export --jql "project = GEOS ORDER BY key ASC"
 ```
+
+Every HTTP call (to Jira and to GitHub) has a request timeout and retries on a
+rate limit (`429`/`Retry-After`), a transient `5xx`, or a timeout, so a Jira
+throttle or a stalled response no longer hangs or kills the run. A direct fetch
+also records its paging cursor in `ledger/export-progress.json`, so an
+interrupted export resumes at the last committed page instead of re-downloading
+everything (a crash mid-page re-fetches at most that one page).
+
+Web links need one extra REST call per issue (Jira exposes them no other way),
+so a full export makes thousands of them. Those calls are **paced** (a short
+minimum interval between them) to stay under Jira Cloud's cost-based rate limit,
+which the instance can otherwise enforce by silently stalling connections. If a
+ticket's web links still fail, the tool waits out a cooldown and retries that
+ticket rather than dropping the links, so an export of a large project is slower
+but keeps every link. It is safe to interrupt at any time; the resume ledger
+continues the current page next run.
 
 This uses the same legacy `/sr/jira.issueviews:searchrequest-xml/...` view as a
 manual "Export > XML" from the Issue Navigator, just paged. Atlassian has been
@@ -215,6 +239,7 @@ work/
   users.yml                  Jira -> GitHub identity map + emails (you edit this)
   sync-state.json            newest ticket timestamp seen
   ledger/
+    export-progress.json     JQL query -> paging cursor (last key id), so a direct Jira fetch resumes mid-export
     attachments-map.json     attachment id -> hosted download URL
     pending-import.json      GEOS id -> submitted import status URL, until it settles
     migration-ledger.json    GEOS id -> created GitHub issue number

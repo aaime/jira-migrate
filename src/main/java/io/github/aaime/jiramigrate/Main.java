@@ -171,7 +171,7 @@ public class Main {
                     return;
                 }
                 store.save(t);
-                if (++count[0] % 500 == 0) System.out.println("... " + count[0] + " tickets so far");
+                if (++count[0] % 100 == 0) System.out.println("... " + count[0] + " tickets saved so far");
             };
             if (xml != null) {
                 validate(spec, () -> checkReadableFile(xml, "<bulk-xml>"));
@@ -181,8 +181,13 @@ public class Main {
                 String token = requireEnv(spec, "JIRA_TOKEN");
                 JiraDownloader downloader = new JiraDownloader(email, token);
                 JiraRemoteLinkClient remoteLinks = new JiraRemoteLinkClient(base, email, token);
-                String effectiveJql = jql != null ? jql : "project = " + project + " ORDER BY key ASC";
-                new JiraExporter(base, downloader, parser, remoteLinks).fetchAll(effectiveJql, sink);
+                JiraExporter exporter = new JiraExporter(base, downloader, parser, remoteLinks);
+                exporter.progress = new Ledger(workDir().exportProgress());
+                // --project pages by issue key (keyset), the only way past Jira's ~1000-issue offset window; a
+                // caller-supplied --jql keeps its own ordering and is paged by offset within that window.
+                String effectiveJql = jql != null ? jql : "project = " + project;
+                if (jql == null) exporter.keyPrefix = project;
+                exporter.fetchAll(effectiveJql, sink);
             }
             store.saveAccounts(accounts);
             System.out.println("export complete: " + count[0] + " tickets, " + skippedRange[0] + " out of range, "

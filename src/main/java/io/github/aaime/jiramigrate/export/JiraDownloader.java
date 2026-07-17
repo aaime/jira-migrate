@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
+import io.github.aaime.jiramigrate.HttpRetry;
 
 /** Downloads Jira attachment blobs, using API-token basic auth when configured. */
 public class JiraDownloader {
@@ -22,6 +23,7 @@ public class JiraDownloader {
             .connectTimeout(Duration.ofSeconds(30))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
+    private final HttpRetry retry = new HttpRetry(http);
     private final String authHeader; // null for anonymous (public attachments)
 
     public JiraDownloader(String email, String token) {
@@ -36,12 +38,28 @@ public class JiraDownloader {
     /** Streams the URL to {@code dest} (parent created), overwriting any partial file. */
     public void download(String url, Path dest) throws IOException, InterruptedException {
         Files.createDirectories(dest.getParent());
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).GET();
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofMinutes(2))
+                .GET();
         if (authHeader != null) b.header("Authorization", authHeader);
-        HttpResponse<Path> resp = http.send(b.build(), HttpResponse.BodyHandlers.ofFile(dest));
+        HttpResponse<Path> resp = retry.send(b.build(), HttpResponse.BodyHandlers.ofFile(dest));
         if (resp.statusCode() >= 400) {
+            String body = errorBody(dest);
             Files.deleteIfExists(dest);
-            throw new IOException("Jira " + resp.statusCode() + " downloading " + url);
+            String detail = body.isEmpty() ? "" : ": " + body;
+            throw new IOException("Jira " + resp.statusCode() + " downloading " + url + detail);
+        }
+    }
+
+    // The error body was streamed to dest; read a leading snippet so the failure carries Jira's own message (the XML
+    // view returns an HTML/text error page), capped so a stray large body never floods the log.
+    private static String errorBody(Path dest) {
+        try {
+            byte[] bytes = Files.readAllBytes(dest);
+            String text = new String(bytes, 0, Math.min(bytes.length, 2000), StandardCharsets.UTF_8).strip();
+            return text.replaceAll("\\s+", " ");
+        } catch (IOException e) {
+            return "";
         }
     }
 }

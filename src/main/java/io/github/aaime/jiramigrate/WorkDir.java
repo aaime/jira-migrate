@@ -58,6 +58,11 @@ public class WorkDir {
         return root.resolve("ledger").resolve("breadcrumb-done.json");
     }
 
+    /** JQL query -> paging cursor (last key id, or next offset), so a direct-from-Jira export resumes cleanly. */
+    public Path exportProgress() {
+        return root.resolve("ledger").resolve("export-progress.json");
+    }
+
     public Path usersFile() {
         return root.resolve("users.yml");
     }
