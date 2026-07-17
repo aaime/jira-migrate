@@ -23,19 +23,20 @@ export GITHUB_TOKEN=${GITHUB_TOKEN:?set GITHUB_TOKEN (PAT with repo scope)}
 export JIRA_EMAIL=${JIRA_EMAIL:?set JIRA_EMAIL (needed to fetch the export directly)}
 export JIRA_TOKEN=${JIRA_TOKEN:?set JIRA_TOKEN}
 export GITHUB_ORG=${GITHUB_ORG:-geoserver} # org whose members seed login guesses
-GITHUB_OWNER=${GEOSERVER_REPO%/:-replaceWithOwner}
 
-# --- per-project targets (point at throwaway repos first, then the real ones) ---
-GEOTOOLS_REPO=gt-migration-test
-GEOSERVER_REPO=gs-migration-test
+# --- per-project targets (point at throwaway repos first, then the real ones); owner/repo form required ---
+GEOTOOLS_REPO=aaime/gt-migration-test
+GEOSERVER_REPO=aaime/gs-migration-test
 
 geotools() {
     export JIRA_MIGRATE_WORK=work-geotools
+    export GITHUB_OWNER=${GEOTOOLS_REPO%/*}
     export GITHUB_REPO=${GEOTOOLS_REPO#*/}
 }
 
 geoserver() {
     export JIRA_MIGRATE_WORK=work-geoserver
+    export GITHUB_OWNER=${GEOSERVER_REPO%/*}
     export GITHUB_REPO=${GEOSERVER_REPO#*/}
 }
 

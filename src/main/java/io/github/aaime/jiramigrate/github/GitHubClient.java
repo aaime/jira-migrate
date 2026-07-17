@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import io.github.aaime.jiramigrate.HttpRetry;
 import io.github.aaime.jiramigrate.Json;
 
@@ -39,12 +40,17 @@ public class GitHubClient {
 
     private final HttpClient http =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
-    private final HttpRetry retry = new HttpRetry(http);
+    final HttpRetry retry = new HttpRetry(http); // package-private so tests can shrink its retry budget
     private final String token;
     private final String owner;
     private final String repo;
     private final String apiBase;
     private final String uploadBase;
+
+    // Asset name -> asset json, one map per release, loaded lazily by scanning every page once. A release with
+    // hundreds of assets otherwise gets rescanned page by page on every single upload call just to check for a
+    // name collision, which burns the primary rate limit budget fast under concurrent uploads.
+    private final Map<Long, ConcurrentHashMap<String, JsonNode>> assetsByRelease = new ConcurrentHashMap<>();
 
     public GitHubClient(String token, String owner, String repo) {
         this(token, owner, repo, "https://api.github.com", "https://uploads.github.com");
@@ -105,16 +111,31 @@ public class GitHubClient {
         if (existing != null) {
             if (sameContent(existing, file))
                 return existing.path("browser_download_url").asText();
-            deleteReleaseAsset(existing.path("id").asLong());
+            deleteReleaseAsset(releaseId, assetName, existing.path("id").asLong());
         }
         HttpResponse<String> resp = postAsset(releaseId, assetName, file, contentType);
         if (resp.statusCode() == 422) {
+            if (isDisallowedExtension(resp)) {
+                // GitHub blocks a fixed set of asset extensions (e.g. .app) with no published list; append .bin so
+                // the extension is allowed while the original name stays readable. The recursion runs the existence
+                // check and collision handling for the safe name, then stops: .bin is never itself rejected.
+                String safe = assetName + ".bin";
+                System.out.println("asset " + assetName + " has an extension GitHub rejects; uploading as " + safe);
+                return uploadReleaseAsset(releaseId, safe, file, contentType);
+            }
             return resolveNameCollision(releaseId, assetName, file, contentType, resp);
         }
         if (resp.statusCode() >= 400) {
             throw new IOException("GitHub " + resp.statusCode() + " uploading asset " + assetName + ": " + resp.body());
         }
-        return Json.MAPPER.readTree(resp.body()).get("browser_download_url").asText();
+        JsonNode created = Json.MAPPER.readTree(resp.body());
+        cacheNewAsset(releaseId, assetName, created);
+        return created.get("browser_download_url").asText();
+    }
+
+    private void cacheNewAsset(long releaseId, String assetName, JsonNode asset) {
+        ConcurrentHashMap<String, JsonNode> cached = assetsByRelease.get(releaseId);
+        if (cached != null) cached.put(assetName, asset);
     }
 
     private String resolveNameCollision(
@@ -122,6 +143,9 @@ public class GitHubClient {
             throws IOException, InterruptedException {
         long backoff = raceRecheckInitialMillis;
         for (int attempt = 1; attempt <= RACE_RECHECK_ATTEMPTS; attempt++) {
+            // The cached listing may predate the sibling upload that caused this collision; force a live rescan
+            // rather than trusting a snapshot that is exactly what this loop exists to wait out.
+            assetsByRelease.remove(releaseId);
             JsonNode racedWith = findReleaseAsset(releaseId, assetName);
             if (racedWith != null) {
                 if (sameContent(racedWith, file)) {
@@ -131,13 +155,12 @@ public class GitHubClient {
                 }
                 System.out.println("asset " + assetName + " collided with different content (attempt " + attempt
                         + "); replacing it");
-                deleteReleaseAsset(racedWith.path("id").asLong());
+                deleteReleaseAsset(releaseId, assetName, racedWith.path("id").asLong());
                 HttpResponse<String> retry = postAsset(releaseId, assetName, file, contentType);
                 if (retry.statusCode() < 400) {
-                    return Json.MAPPER
-                            .readTree(retry.body())
-                            .get("browser_download_url")
-                            .asText();
+                    JsonNode created = Json.MAPPER.readTree(retry.body());
+                    cacheNewAsset(releaseId, assetName, created);
+                    return created.get("browser_download_url").asText();
                 }
                 conflictResponse = retry;
                 if (retry.statusCode() != 422) break;
@@ -152,6 +175,14 @@ public class GitHubClient {
         }
         throw new IOException("GitHub " + conflictResponse.statusCode() + " uploading asset " + assetName + ": "
                 + conflictResponse.body());
+    }
+
+    /** True when a 422 is GitHub rejecting the asset name's extension, as opposed to an already_exists collision. */
+    private static boolean isDisallowedExtension(HttpResponse<String> resp) throws IOException {
+        for (JsonNode e : Json.MAPPER.readTree(resp.body()).path("errors")) {
+            if (e.path("message").asText().contains("extension")) return true;
+        }
+        return false;
     }
 
     private boolean sameContent(JsonNode existing, Path file) throws IOException, InterruptedException {
@@ -196,21 +227,34 @@ public class GitHubClient {
                 .build());
     }
 
-    // Follows the "Link: rel=next" header GitHub returns, rather than assuming a fixed page/per_page contract; a
-    // release with over 100 assets otherwise silently truncates this scan to the first page.
     private JsonNode findReleaseAsset(long releaseId, String assetName) throws IOException, InterruptedException {
+        return releaseAssets(releaseId).get(assetName);
+    }
+
+    /** Number of assets currently attached to {@code releaseId}. */
+    public int countReleaseAssets(long releaseId) throws IOException, InterruptedException {
+        return releaseAssets(releaseId).size();
+    }
+
+    // Follows the "Link: rel=next" header GitHub returns, rather than assuming a fixed page/per_page contract; a
+    // release with over 100 assets otherwise silently truncates this scan to the first page. Loaded once per release
+    // and cached; a race between two callers loading the same release concurrently just means the scan runs twice,
+    // with the second result discarded, which is far cheaper than rescanning on every upload.
+    private ConcurrentHashMap<String, JsonNode> releaseAssets(long releaseId) throws IOException, InterruptedException {
+        ConcurrentHashMap<String, JsonNode> cached = assetsByRelease.get(releaseId);
+        if (cached != null) return cached;
+        ConcurrentHashMap<String, JsonNode> loaded = new ConcurrentHashMap<>();
         String url = apiBase + repoPath() + "/releases/" + releaseId + "/assets?per_page=100";
         while (url != null) {
             HttpResponse<String> resp = send(request(url).GET().build());
             JsonNode assets = Json.MAPPER.readTree(resp.body());
             if (assets.isArray()) {
-                for (JsonNode a : assets) {
-                    if (assetName.equals(a.path("name").asText())) return a;
-                }
+                for (JsonNode a : assets) loaded.put(a.path("name").asText(), a);
             }
             url = nextPageUrl(resp);
         }
-        return null;
+        ConcurrentHashMap<String, JsonNode> raced = assetsByRelease.putIfAbsent(releaseId, loaded);
+        return raced != null ? raced : loaded;
     }
 
     private static String nextPageUrl(HttpResponse<?> resp) {
@@ -222,8 +266,11 @@ public class GitHubClient {
                 .orElse(null);
     }
 
-    private void deleteReleaseAsset(long assetId) throws IOException, InterruptedException {
+    private void deleteReleaseAsset(long releaseId, String assetName, long assetId)
+            throws IOException, InterruptedException {
         send(request(repoPath() + "/releases/assets/" + assetId).DELETE().build());
+        ConcurrentHashMap<String, JsonNode> cached = assetsByRelease.get(releaseId);
+        if (cached != null) cached.remove(assetName);
     }
 
     public String owner() {

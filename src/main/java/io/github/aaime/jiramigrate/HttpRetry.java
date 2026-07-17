@@ -23,6 +23,13 @@ public class HttpRetry {
 
     private static final int MAX_RETRIES = 5;
 
+    // Rate-limit waits get their own, much larger budget than MAX_RETRIES: waiting out a throttle is expected
+    // behavior, not a failure, and with several upload threads sharing the same quota each can get throttled again
+    // right after a wait, well within a bounded number of transient-error retries. Still finite, so a permanently
+    // rate-limited endpoint (or a bad reset signal) cannot hang forever. Public so tests (including cross-package,
+    // via GitHubClient.retry) can shrink it.
+    public int maxRateLimitRetries = 20;
+
     // Package-private so tests can shrink the waits; a healthy run never sleeps here.
     long serverErrorBackoffBaseMillis = 1000;
     long throttleFallbackMillis = Duration.ofSeconds(60).toMillis();
@@ -37,6 +44,7 @@ public class HttpRetry {
      * Sends {@code req}, retrying rate limits, transient 5xx and timeouts; returns the last response as-is otherwise.
      */
     public <T> HttpResponse<T> send(HttpRequest req, BodyHandler<T> handler) throws IOException, InterruptedException {
+        int rateLimitAttempt = 0;
         for (int attempt = 0; ; attempt++) {
             HttpResponse<T> resp;
             try {
@@ -46,15 +54,15 @@ public class HttpRetry {
                 Thread.sleep(serverErrorBackoffMillis(attempt));
                 continue;
             }
-            if (attempt < MAX_RETRIES) {
-                if (isRateLimited(resp)) {
-                    Thread.sleep(rateLimitWaitMillis(resp));
-                    continue;
-                }
-                if (isServerError(resp)) {
-                    Thread.sleep(serverErrorBackoffMillis(attempt));
-                    continue;
-                }
+            if (isRateLimited(resp)) {
+                if (rateLimitAttempt >= maxRateLimitRetries) return resp;
+                rateLimitAttempt++;
+                Thread.sleep(rateLimitWaitMillis(resp));
+                continue;
+            }
+            if (attempt < MAX_RETRIES && isServerError(resp)) {
+                Thread.sleep(serverErrorBackoffMillis(attempt));
+                continue;
             }
             return resp;
         }

@@ -39,6 +39,10 @@ public class AttachmentUploader {
 
     private static final int CONCURRENCY = 6;
 
+    // GitHub caps a release at 1000 assets; leave a small buffer so a burst of concurrent uploads landing between
+    // the count check and the actual POST can't tip a release over the hard limit.
+    private static final int MAX_ASSETS_PER_RELEASE = 990;
+
     private final GitHubClient github;
     private final JiraDownloader downloader;
     private final ExportStore store;
@@ -63,8 +67,40 @@ public class AttachmentUploader {
 
     private record Pending(String ticketKey, Ticket.Attachment attachment, String assetName) {}
 
+    /**
+     * Hands out release ids from a chain of releases (tag, tag-2, tag-3, ...), opening the next one once the current
+     * one nears GitHub's 1000-assets-per-release cap. Asset counts are re-read from GitHub on each shard switch, so a
+     * resumed run picks up wherever a prior run left off instead of re-deriving it from the ledger.
+     */
+    private static class ReleaseRotator {
+        private final GitHubClient github;
+        private final String baseTag;
+        private int shard = 1;
+        private long releaseId;
+        private AtomicInteger count;
+
+        ReleaseRotator(GitHubClient github, String baseTag) throws IOException, InterruptedException {
+            this.github = github;
+            this.baseTag = baseTag;
+            openShard(1);
+        }
+
+        private void openShard(int n) throws IOException, InterruptedException {
+            shard = n;
+            String tag = n == 1 ? baseTag : baseTag + "-" + n;
+            releaseId = github.getOrCreateReleaseId(tag);
+            count = new AtomicInteger(github.countReleaseAssets(releaseId));
+        }
+
+        synchronized long acquire() throws IOException, InterruptedException {
+            if (count.get() >= MAX_ASSETS_PER_RELEASE) openShard(shard + 1);
+            count.incrementAndGet();
+            return releaseId;
+        }
+    }
+
     public void uploadAll() throws IOException, InterruptedException {
-        long releaseId = github.getOrCreateReleaseId(releaseTag);
+        ReleaseRotator releases = new ReleaseRotator(github, releaseTag);
         Map<String, List<Pending>> byAssetName = new LinkedHashMap<>();
         int skipped = 0;
         for (String key : store.keys()) {
@@ -87,7 +123,7 @@ public class AttachmentUploader {
             for (List<Pending> group : byAssetName.values()) {
                 futures.add(pool.submit(() -> {
                     for (Pending p : group) {
-                        uploadOne(releaseId, p.ticketKey(), p.attachment(), p.assetName());
+                        uploadOne(releases, p.ticketKey(), p.attachment(), p.assetName());
                         int done = uploaded.incrementAndGet();
                         if (done % 50 == 0) System.out.println("uploaded " + done + " attachments");
                     }
@@ -104,12 +140,12 @@ public class AttachmentUploader {
                 + "delete manually once the migration is final");
     }
 
-    private void uploadOne(long releaseId, String ticketKey, Ticket.Attachment a, String assetName)
+    private void uploadOne(ReleaseRotator releases, String ticketKey, Ticket.Attachment a, String assetName)
             throws IOException, InterruptedException {
         Path local = work.attachment(ticketKey, assetName);
         downloader.download(a.sourceUrl, local);
         String contentType = probe(local);
-        String url = github.uploadReleaseAsset(releaseId, assetName, local, contentType);
+        String url = github.uploadReleaseAsset(releases.acquire(), assetName, local, contentType);
         ledger.record(a.id, url);
     }
 

@@ -175,16 +175,17 @@ public class GitHubClientTest {
     }
 
     @Test
-    public void testRetriesExhaustedReturnsLastResponse() throws Exception {
+    public void testRateLimitRetriesExhaustedReturnsLastResponse() throws Exception {
         String base = "http://localhost:" + wire.port();
         wire.stubFor(
                 get(urlPathEqualTo("/x")).willReturn(aResponse().withStatus(429).withHeader("Retry-After", "0")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        github.retry.maxRateLimitRetries = 2;
         HttpResponse<String> resp = github.trySend(github.request("/x").GET().build());
 
         assertEquals(429, resp.statusCode());
-        wire.verify(6, getRequestedFor(urlPathEqualTo("/x"))); // initial attempt + MAX_RETRIES retries
+        wire.verify(3, getRequestedFor(urlPathEqualTo("/x"))); // initial attempt + maxRateLimitRetries retries
     }
 
     @Test
@@ -404,5 +405,33 @@ public class GitHubClientTest {
         String url = github.uploadReleaseAsset(1, "a.png", file, "image/png");
 
         assertEquals("https://example.org/new.png", url);
+    }
+
+    // GitHub rejects some asset extensions (e.g. .app) with a 422 whose message differs from an already_exists
+    // collision: the name must be retried with a .bin suffix rather than treated as a race and eventually failing.
+    @Test
+    public void testUploadReleaseAssetRetriesWithSafeExtensionWhenRejected() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        Path file = tmp.newFile("a.app").toPath();
+        Files.writeString(file, "hello");
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .withQueryParam("name", com.github.tomakehurst.wiremock.client.WireMock.equalTo("x.app"))
+                .willReturn(aResponse()
+                        .withStatus(422)
+                        .withBody("{\"errors\":[{\"resource\":\"ReleaseAsset\",\"code\":\"custom\",\"field\":\"name\","
+                                + "\"message\":\"name has a file extension that is not allowed\"}]}")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/releases/1/assets"))
+                .withQueryParam("name", com.github.tomakehurst.wiremock.client.WireMock.equalTo("x.app.bin"))
+                .willReturn(aResponse()
+                        .withStatus(201)
+                        .withBody("{\"browser_download_url\":\"https://example.org/x.app.bin\"}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        String url = github.uploadReleaseAsset(1, "x.app", file, "application/octet-stream");
+
+        assertEquals("https://example.org/x.app.bin", url);
     }
 }
