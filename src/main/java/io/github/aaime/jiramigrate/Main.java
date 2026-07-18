@@ -4,14 +4,6 @@
  */
 package io.github.aaime.jiramigrate;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.function.Consumer;
-import java.util.function.UnaryOperator;
 import io.github.aaime.jiramigrate.export.BulkXmlParser;
 import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.export.JiraCommentClient;
@@ -28,6 +20,14 @@ import io.github.aaime.jiramigrate.transform.ImportPayload;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
 import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;

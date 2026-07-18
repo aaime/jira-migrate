@@ -11,8 +11,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
-import java.util.List;
 import io.github.aaime.jiramigrate.model.Ticket.WebLink;
+import java.util.List;
 import org.junit.Rule;
 import org.junit.Test;
 

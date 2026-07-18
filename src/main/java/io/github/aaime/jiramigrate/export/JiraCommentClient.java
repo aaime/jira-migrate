@@ -4,6 +4,8 @@
  */
 package io.github.aaime.jiramigrate.export;
 
+import io.github.aaime.jiramigrate.Json;
+import io.github.aaime.jiramigrate.Urls;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -13,8 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
-import io.github.aaime.jiramigrate.Json;
-import io.github.aaime.jiramigrate.Urls;
 
 /**
  * Posts a breadcrumb comment back onto the original Jira issue once it has been migrated, so anyone still browsing or

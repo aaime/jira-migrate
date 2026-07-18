@@ -8,9 +8,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.time.OffsetDateTime;
 import java.util.List;
-import io.github.aaime.jiramigrate.model.Ticket;
 import org.junit.Test;
 
 public class TransformerTest {

@@ -4,6 +4,12 @@
  */
 package io.github.aaime.jiramigrate.github;
 
+import io.github.aaime.jiramigrate.Concurrency;
+import io.github.aaime.jiramigrate.Ledger;
+import io.github.aaime.jiramigrate.WorkDir;
+import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.export.JiraDownloader;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,12 +23,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
-import io.github.aaime.jiramigrate.Concurrency;
-import io.github.aaime.jiramigrate.Ledger;
-import io.github.aaime.jiramigrate.WorkDir;
-import io.github.aaime.jiramigrate.export.ExportStore;
-import io.github.aaime.jiramigrate.export.JiraDownloader;
-import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
  * Downloads every ticket attachment and re-hosts it as an asset of one archive release, recording attachment-id ->

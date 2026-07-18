@@ -5,6 +5,10 @@
 package io.github.aaime.jiramigrate.export;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.aaime.jiramigrate.HttpRetry;
+import io.github.aaime.jiramigrate.Json;
+import io.github.aaime.jiramigrate.Urls;
+import io.github.aaime.jiramigrate.model.Ticket.WebLink;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -16,10 +20,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import io.github.aaime.jiramigrate.HttpRetry;
-import io.github.aaime.jiramigrate.Json;
-import io.github.aaime.jiramigrate.Urls;
-import io.github.aaime.jiramigrate.model.Ticket.WebLink;
 
 /**
  * Fetches an issue's Jira "Web Links" (remote issue links) via {@code GET /rest/api/2/issue/{key}/remotelink}. Not

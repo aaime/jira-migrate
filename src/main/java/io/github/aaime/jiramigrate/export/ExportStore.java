@@ -5,6 +5,9 @@
 package io.github.aaime.jiramigrate.export;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.aaime.jiramigrate.Json;
+import io.github.aaime.jiramigrate.WorkDir;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -15,9 +18,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import io.github.aaime.jiramigrate.Json;
-import io.github.aaime.jiramigrate.WorkDir;
-import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
  * On-disk ticket store: one JSON file per GEOS id under {@code tickets/}, plus an accounts directory file. The store is

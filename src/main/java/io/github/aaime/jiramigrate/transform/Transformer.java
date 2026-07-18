@@ -4,14 +4,14 @@
  */
 package io.github.aaime.jiramigrate.transform;
 
+import io.github.aaime.jiramigrate.Urls;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.UnaryOperator;
-import io.github.aaime.jiramigrate.Urls;
-import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
  * Pure mapping from an exported {@link Ticket} to an {@link ImportPayload}. No network and no disk: every external fact

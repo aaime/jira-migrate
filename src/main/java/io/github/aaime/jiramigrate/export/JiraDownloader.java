@@ -4,6 +4,7 @@
  */
 package io.github.aaime.jiramigrate.export;
 
+import io.github.aaime.jiramigrate.HttpRetry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
-import io.github.aaime.jiramigrate.HttpRetry;
 
 /** Downloads Jira attachment blobs, using API-token basic auth when configured. */
 public class JiraDownloader {

@@ -17,11 +17,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.junit.Assert.assertEquals;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
-import java.nio.file.Path;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.model.Ticket;
+import java.nio.file.Path;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

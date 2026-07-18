@@ -15,11 +15,11 @@ import static org.junit.Assert.assertEquals;
 
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
+import io.github.aaime.jiramigrate.Ledger;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import io.github.aaime.jiramigrate.Ledger;
-import io.github.aaime.jiramigrate.model.Ticket;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

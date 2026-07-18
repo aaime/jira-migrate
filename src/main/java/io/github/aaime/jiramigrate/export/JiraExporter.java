@@ -4,6 +4,9 @@
  */
 package io.github.aaime.jiramigrate.export;
 
+import io.github.aaime.jiramigrate.Ledger;
+import io.github.aaime.jiramigrate.Urls;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -11,9 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 import javax.xml.stream.XMLStreamException;
-import io.github.aaime.jiramigrate.Ledger;
-import io.github.aaime.jiramigrate.Urls;
-import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
  * Fetches every issue matching a JQL query from Jira's legacy XML export view, one {@code tempMax}-sized page at a

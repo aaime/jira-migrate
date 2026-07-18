@@ -4,17 +4,6 @@
  */
 package io.github.aaime.jiramigrate.github;
 
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.UnaryOperator;
 import io.github.aaime.jiramigrate.Concurrency;
 import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
@@ -27,6 +16,17 @@ import io.github.aaime.jiramigrate.transform.LabelColors;
 import io.github.aaime.jiramigrate.transform.MarkupConverter;
 import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 /**
  * Drives the GitHub Issue Import API over every exported ticket, recording each issue's resulting number in the

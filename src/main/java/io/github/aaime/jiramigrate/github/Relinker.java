@@ -4,13 +4,13 @@
  */
 package io.github.aaime.jiramigrate.github;
 
+import io.github.aaime.jiramigrate.Ledger;
+import io.github.aaime.jiramigrate.export.ExportStore;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import io.github.aaime.jiramigrate.Ledger;
-import io.github.aaime.jiramigrate.export.ExportStore;
 
 /**
  * Second pass over every ticket that rendered with a relink placeholder, patching its issue body and comments once the

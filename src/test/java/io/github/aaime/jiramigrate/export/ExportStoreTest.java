@@ -6,9 +6,9 @@ package io.github.aaime.jiramigrate.export;
 
 import static org.junit.Assert.assertEquals;
 
+import io.github.aaime.jiramigrate.WorkDir;
 import java.nio.file.Path;
 import java.util.Map;
-import io.github.aaime.jiramigrate.WorkDir;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

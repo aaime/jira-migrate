@@ -4,6 +4,8 @@
  */
 package io.github.aaime.jiramigrate.export;
 
+import io.github.aaime.jiramigrate.Urls;
+import io.github.aaime.jiramigrate.model.Ticket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -17,8 +19,6 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
-import io.github.aaime.jiramigrate.Urls;
-import io.github.aaime.jiramigrate.model.Ticket;
 
 /**
  * Streaming parser for the Jira "XML view" bulk export (an RSS document whose {@code <item>} elements are issues). One

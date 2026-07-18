@@ -5,6 +5,8 @@
 package io.github.aaime.jiramigrate.github;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.aaime.jiramigrate.HttpRetry;
+import io.github.aaime.jiramigrate.Json;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -23,8 +25,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import io.github.aaime.jiramigrate.HttpRetry;
-import io.github.aaime.jiramigrate.Json;
 
 /**
  * Thin GitHub REST v3 client over the JDK {@link HttpClient}, holding only the token and target repo. Honors secondary

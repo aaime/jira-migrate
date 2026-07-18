@@ -10,10 +10,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import io.github.aaime.jiramigrate.Main.Export;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import io.github.aaime.jiramigrate.Main.Export;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
