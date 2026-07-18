@@ -38,6 +38,14 @@ public class GitHubClient {
     long pollMaxWaitMillis = 30_000;
     long pollBudgetMillis = Duration.ofMinutes(10).toMillis();
 
+    // Flat per-request timeout for ordinary API calls; the asset upload POST overrides it with a size-based deadline.
+    private static final Duration REQUEST_TIMEOUT = Duration.ofMinutes(2);
+
+    // Assumed floor upload throughput: the asset-upload timeout scales with file size so a large asset is not killed
+    // mid-transfer by REQUEST_TIMEOUT (a 340 MB asset cannot cross a home uplink in two minutes). Public so Main can
+    // override it from ATTACHMENT_MIN_UPLOAD_KBPS and tests can raise it.
+    public long minUploadBytesPerSec = 256 * 1024;
+
     private final HttpClient http =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
     final HttpRetry retry = new HttpRetry(http); // package-private so tests can shrink its retry budget
@@ -223,9 +231,19 @@ public class GitHubClient {
         String url = uploadBase + repoPath() + "/releases/" + releaseId + "/assets?name="
                 + URLEncoder.encode(assetName, StandardCharsets.UTF_8);
         return trySend(request(url)
+                .timeout(uploadTimeout(Files.size(file)))
                 .header("Content-Type", contentType)
                 .POST(HttpRequest.BodyPublishers.ofFile(file))
                 .build());
+    }
+
+    /**
+     * Upload deadline for a body of {@code fileSize} bytes: {@link #REQUEST_TIMEOUT}, extended for a large file so a
+     * slow uplink at {@link #minUploadBytesPerSec} still finishes before the request times out.
+     */
+    private Duration uploadTimeout(long fileSize) {
+        Duration scaled = Duration.ofSeconds(fileSize / minUploadBytesPerSec);
+        return scaled.compareTo(REQUEST_TIMEOUT) > 0 ? scaled : REQUEST_TIMEOUT;
     }
 
     private JsonNode findReleaseAsset(long releaseId, String assetName) throws IOException, InterruptedException {
@@ -432,7 +450,7 @@ public class GitHubClient {
     HttpRequest.Builder request(String path) {
         String url = path.startsWith("http") ? path : apiBase + path;
         return HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMinutes(2))
+                .timeout(REQUEST_TIMEOUT)
                 .header("Authorization", "Bearer " + token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28");

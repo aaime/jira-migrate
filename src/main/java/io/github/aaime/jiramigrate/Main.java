@@ -283,6 +283,10 @@ public class Main {
                     requireEnv(spec, "GITHUB_TOKEN"),
                     requireEnv(spec, "GITHUB_OWNER"),
                     requireEnv(spec, "GITHUB_REPO"));
+            String minKbps = System.getenv("ATTACHMENT_MIN_UPLOAD_KBPS");
+            if (minKbps != null && !minKbps.isBlank()) {
+                github.minUploadBytesPerSec = Long.parseLong(minKbps.trim()) * 1024;
+            }
             JiraDownloader downloader = new JiraDownloader(System.getenv("JIRA_EMAIL"), System.getenv("JIRA_TOKEN"));
             Ledger ledger = new Ledger(work.attachmentsLedger());
             String tag = System.getenv().getOrDefault("ATTACHMENT_RELEASE_TAG", "jira-attachments");
