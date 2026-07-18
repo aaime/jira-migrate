@@ -11,7 +11,7 @@
     <module name="ArrayTypeStyle"/>
   </module>
   <module name="RegexpHeader">
-    <property name="header" value="^/\* \(c\) \d{4}(\s*-\s*\d{4})? Andrea Aime - all rights reserved$\n^ \* This code is licensed under the GPLv3 license, available at the root$\n^ \* application directory\.$\n^ \*/$"/>
+    <property name="header" value="^/\* \(c\) \d{4}(\s*-\s*\d{4})? Andrea Aime - all rights reserved$\n^ \* This code is licensed under the GPLv3 license, available in the LICENSE$\n^ \* file at the root of this repository\.$\n^ \*/$"/>
     <property name="fileExtensions" value="java"/>
   </module>
 </module>

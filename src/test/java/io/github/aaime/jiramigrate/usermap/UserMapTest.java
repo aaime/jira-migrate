@@ -1,6 +1,6 @@
 /* (c) 2026 Andrea Aime - all rights reserved
- * This code is licensed under the GPLv3 license, available at the root
- * application directory.
+ * This code is licensed under the GPLv3 license, available in the LICENSE
+ * file at the root of this repository.
  */
 package io.github.aaime.jiramigrate.usermap;
 

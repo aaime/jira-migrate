@@ -306,3 +306,9 @@ sends mail itself.
   exported from a manually downloaded `<bulk-xml>` file keeps no record of its
   web links.
 ```
+
+## License
+
+This project is licensed under the GNU General Public License, version 3
+(GPLv3). See the [LICENSE](LICENSE) file for the full text. Copyright is
+held by the individual contributors (Andrea Aime).
