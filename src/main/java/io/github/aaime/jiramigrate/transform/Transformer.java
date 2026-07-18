@@ -102,11 +102,13 @@ public class Transformer {
      */
     public static List<String> labels(Ticket t) {
         List<String> labels = new ArrayList<>();
-        if (t.type != null) labels.add("type: " + t.type);
-        if (t.priority != null) labels.add("priority: " + t.priority);
-        for (String c : t.components) labels.add("component: " + c);
-        for (String v : t.fixVersions) labels.add("fixVersion: " + v);
-        labels.addAll(t.labels);
+        // trim values: GitHub rejects label names with leading/trailing whitespace, which JIRA values often carry
+        if (t.type != null) labels.add("type: " + t.type.trim());
+        if (t.priority != null) labels.add("priority: " + t.priority.trim());
+        for (String c : t.components) labels.add("component: " + c.trim());
+        for (String v : t.fixVersions) labels.add("fixVersion: " + v.trim());
+        for (String l : t.labels) labels.add(l.trim());
+        labels.removeIf(String::isEmpty);
         return labels;
     }
 

@@ -9,6 +9,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import io.github.aaime.jiramigrate.model.Ticket;
 import org.junit.Test;
 
@@ -55,5 +56,16 @@ public class TransformerTest {
         String createdAt = transformer.transform(t).issue.createdAt;
 
         assertEquals("2023-08-23T12:26:00Z", createdAt);
+    }
+
+    // GitHub rejects label names with leading/trailing whitespace; JIRA fixVersion/component values often carry it.
+    @Test
+    public void testLabelsTrimmedAndBlanksDropped() {
+        Ticket t = new Ticket();
+        t.fixVersions.add("1.7.0 ");
+        t.components.add(" wms ");
+        t.labels.add("  ");
+
+        assertEquals(List.of("component: wms", "fixVersion: 1.7.0"), Transformer.labels(t));
     }
 }
