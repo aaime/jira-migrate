@@ -30,9 +30,17 @@ public class HttpRetry {
     // via GitHubClient.retry) can shrink it.
     public int maxRateLimitRetries = 20;
 
+    // A request timeout under a heavy write load is usually a throttle symptom, not a one-off blip: GitHub stalls the
+    // connection instead of returning a clean 429. So timeouts get a budget in line with the rate-limit path rather
+    // than the tiny MAX_RETRIES used for a genuine transient 5xx. Public so tests can shrink it.
+    public int maxTimeoutRetries = 15;
+
     // Package-private so tests can shrink the waits; a healthy run never sleeps here.
     long serverErrorBackoffBaseMillis = 1000;
     long throttleFallbackMillis = Duration.ofSeconds(60).toMillis();
+
+    // Cap on the exponential backoff so a long timeout budget does not grow the wait without bound.
+    long backoffCapMillis = Duration.ofSeconds(60).toMillis();
 
     private final HttpClient http;
 
@@ -45,13 +53,15 @@ public class HttpRetry {
      */
     public <T> HttpResponse<T> send(HttpRequest req, BodyHandler<T> handler) throws IOException, InterruptedException {
         int rateLimitAttempt = 0;
+        int timeoutAttempt = 0;
         for (int attempt = 0; ; attempt++) {
             HttpResponse<T> resp;
             try {
                 resp = http.send(req, handler);
             } catch (HttpTimeoutException e) {
-                if (attempt >= MAX_RETRIES) throw e;
-                Thread.sleep(serverErrorBackoffMillis(attempt));
+                if (timeoutAttempt >= maxTimeoutRetries) throw e;
+                Thread.sleep(serverErrorBackoffMillis(timeoutAttempt));
+                timeoutAttempt++;
                 continue;
             }
             if (isRateLimited(resp)) {
@@ -107,7 +117,9 @@ public class HttpRetry {
     }
 
     private long serverErrorBackoffMillis(int attempt) {
-        return serverErrorBackoffBaseMillis << attempt;
+        // Shift is bounded before it can overflow a long; the cap then holds the wait steady for a long timeout budget.
+        long backoff = attempt >= 40 ? backoffCapMillis : serverErrorBackoffBaseMillis << attempt;
+        return Math.min(backoff, backoffCapMillis);
     }
 
     /**

@@ -17,9 +17,12 @@ import static org.junit.Assert.fail;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
 import java.io.IOException;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -186,6 +189,46 @@ public class GitHubClientTest {
 
         assertEquals(429, resp.statusCode());
         wire.verify(3, getRequestedFor(urlPathEqualTo("/x"))); // initial attempt + maxRateLimitRetries retries
+    }
+
+    @Test
+    public void testRequestTimeoutIsRetried() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        wire.stubFor(get(urlPathEqualTo("/x"))
+                .inScenario("timeout")
+                .whenScenarioStateIs(STARTED)
+                .willReturn(aResponse().withStatus(200).withFixedDelay(500).withBody("{}"))
+                .willSetStateTo("ok"));
+        wire.stubFor(get(urlPathEqualTo("/x"))
+                .inScenario("timeout")
+                .whenScenarioStateIs("ok")
+                .willReturn(aResponse().withStatus(200).withBody("{}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        HttpRequest req =
+                github.request("/x").timeout(Duration.ofMillis(100)).GET().build();
+        HttpResponse<String> resp = github.trySend(req);
+
+        assertEquals(200, resp.statusCode());
+        wire.verify(2, getRequestedFor(urlPathEqualTo("/x")));
+    }
+
+    @Test
+    public void testTimeoutRetriesExhaustedThrows() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        wire.stubFor(get(urlPathEqualTo("/x"))
+                .willReturn(aResponse().withStatus(200).withFixedDelay(500).withBody("{}")));
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        github.retry.maxTimeoutRetries = 2;
+        HttpRequest req =
+                github.request("/x").timeout(Duration.ofMillis(100)).GET().build();
+        try {
+            github.trySend(req);
+            fail("expected timeout to propagate after budget exhausted");
+        } catch (HttpTimeoutException expected) {
+        }
+        wire.verify(3, getRequestedFor(urlPathEqualTo("/x"))); // initial attempt + maxTimeoutRetries retries
     }
 
     @Test
