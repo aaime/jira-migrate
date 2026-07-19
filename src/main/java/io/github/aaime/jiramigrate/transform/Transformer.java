@@ -102,14 +102,22 @@ public class Transformer {
      */
     public static List<String> labels(Ticket t) {
         List<String> labels = new ArrayList<>();
-        // trim values: GitHub rejects label names with leading/trailing whitespace, which JIRA values often carry
-        if (t.type != null) labels.add("type: " + t.type.trim());
-        if (t.priority != null) labels.add("priority: " + t.priority.trim());
-        for (String c : t.components) labels.add("component: " + c.trim());
-        for (String v : t.fixVersions) labels.add("fixVersion: " + v.trim());
-        for (String l : t.labels) labels.add(l.trim());
+        if (t.type != null) labels.add("type: " + clean(t.type));
+        if (t.priority != null) labels.add("priority: " + clean(t.priority));
+        for (String c : t.components) labels.add("component: " + clean(c));
+        for (String v : t.fixVersions) labels.add("fixVersion: " + clean(v));
+        for (String l : t.labels) labels.add(clean(l));
         labels.removeIf(String::isEmpty);
         return labels;
+    }
+
+    /**
+     * Strips leading and trailing whitespace GitHub rejects in label names. Unlike {@link String#trim()}, this also
+     * removes non-ASCII spaces JIRA values carry (NBSP U+00A0, zero-width chars, BOM), which trim leaves in place
+     * because they sit above U+0020: {@code \p{Z}} covers Unicode separators, {@code \p{C}} control/format chars.
+     */
+    private static String clean(String value) {
+        return value.replaceAll("^[\\p{Z}\\p{C}]+|[\\p{Z}\\p{C}]+$", "");
     }
 
     /** Prefers the mapped GitHub identity, falling back to the display name, then the raw account. */

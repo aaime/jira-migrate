@@ -68,4 +68,14 @@ public class TransformerTest {
 
         assertEquals(List.of("component: wms", "fixVersion: 1.7.0"), Transformer.labels(t));
     }
+
+    // JIRA values carry non-ASCII spaces (NBSP, zero-width, BOM) that String.trim leaves in, so GitHub rejects them.
+    @Test
+    public void testLabelsStripNonAsciiWhitespace() {
+        Ticket t = new Ticket();
+        t.fixVersions.add("1.7.0\u00A0"); // trailing NBSP
+        t.components.add("\uFEFFwms\u200B"); // leading BOM, trailing zero-width space
+
+        assertEquals(List.of("component: wms", "fixVersion: 1.7.0"), Transformer.labels(t));
+    }
 }
