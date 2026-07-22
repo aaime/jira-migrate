@@ -341,6 +341,19 @@ public class GitHubClient {
         }
     }
 
+    /** Every existing label name in the repo, all pages, in the casing GitHub stores. */
+    public List<String> listLabelNames() throws IOException, InterruptedException {
+        List<String> result = new ArrayList<>();
+        int page = 1;
+        while (true) {
+            JsonNode arr = getJson(repoPath() + "/labels?per_page=100&page=" + page);
+            if (!arr.isArray() || arr.isEmpty()) break;
+            for (JsonNode l : arr) result.add(l.path("name").asText());
+            page++;
+        }
+        return result;
+    }
+
     /** Current body of issue {@code number}, empty string if it has none. */
     public String getIssueBody(int number) throws IOException, InterruptedException {
         return getJson(repoPath() + "/issues/" + number).path("body").asText("");

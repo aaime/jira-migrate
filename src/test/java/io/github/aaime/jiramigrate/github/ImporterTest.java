@@ -22,6 +22,7 @@ import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.export.ExportStore;
 import io.github.aaime.jiramigrate.model.Ticket;
 import java.nio.file.Path;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -33,6 +34,15 @@ public class ImporterTest {
 
     @Rule
     public WireMockRule wire = new WireMockRule(0);
+
+    @Before
+    public void stubLabels() {
+        // createLabels() lists existing labels (none in tests) and creates each; default stubs so every test can run.
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/labels"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
+                .willReturn(aResponse().withStatus(201).withBody("{}")));
+    }
 
     @Test
     public void testImportOrderCrossRefAndIdempotency() throws Exception {
@@ -330,6 +340,78 @@ public class ImporterTest {
         rerun.concurrency = 1;
         rerun.importAll();
         wire.verify(1, postRequestedFor(urlPathEqualTo("/rest/api/2/issue/GEOS-1/comment")));
+    }
+
+    // Two JIRA labels differing only in case collapse to one GitHub label (names are unique case-insensitively). The
+    // most-used casing wins, ties broken lexically, and the import payload must reference that same casing or the
+    // import API rejects it as an unknown label.
+    @Test
+    public void testLabelCaseCollapsesToMostUsedCasing() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.labels.add("SLD");
+        store.save(one);
+        Ticket two = new Ticket();
+        two.key = "GEOS-2";
+        two.summary = "second";
+        two.labels.add("sld"); // ties 1-1 with "SLD"; "SLD" wins on the lexical tie-break
+        store.save(two);
+
+        stubImport(base, "GEOS-1", 11, 42);
+        stubImport(base, "GEOS-2", 22, 43);
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        newImporter(github, store, work, base).importAll();
+
+        wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/labels")).withRequestBody(containing("\"SLD\"")));
+        wire.verify(0, postRequestedFor(urlPathEqualTo("/repos/o/r/labels")).withRequestBody(containing("\"sld\"")));
+        wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing("GEOS-2:"))
+                .withRequestBody(containing("\"SLD\"")));
+    }
+
+    // Restart safety: a casing already present in the repo (created by a prior run, which GitHub keeps verbatim) must
+    // win over the most-used heuristic, otherwise the payload would reference a casing the repo does not hold.
+    @Test
+    public void testExistingRepoLabelCasingWins() throws Exception {
+        String base = "http://localhost:" + wire.port();
+        WorkDir work = new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
+        ExportStore store = new ExportStore(work);
+
+        Ticket one = new Ticket();
+        one.key = "GEOS-1";
+        one.summary = "first";
+        one.labels.add("SLD"); // export favours "SLD", but the repo already holds "sld"
+        store.save(one);
+
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/labels"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse().withStatus(200).withBody("[{\"name\":\"sld\"}]")));
+        stubImport(base, "GEOS-1", 11, 42);
+
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        newImporter(github, store, work, base).importAll();
+
+        wire.verify(
+                postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")).withRequestBody(containing("\"sld\"")));
+    }
+
+    private void stubImport(String base, String key, int statusId, int issueId) {
+        wire.stubFor(post(urlPathEqualTo("/repos/o/r/import/issues"))
+                .withRequestBody(containing(key + ":"))
+                .willReturn(aResponse()
+                        .withStatus(202)
+                        .withBody("{\"url\":\"" + base + "/repos/o/r/import/issues/" + statusId + "\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/import/issues/" + statusId))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/" + issueId
+                                + "\"}")));
     }
 
     // Forces one ticket at a time: assertions here rely on the exact ascending submission order that concurrency

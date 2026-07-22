@@ -18,9 +18,13 @@ import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -58,6 +62,10 @@ public class Importer {
     private final ProjectRegistry registry;
     private final String jiraBrowseBase;
     private final JiraCommentClient breadcrumbClient;
+
+    // Set once in createLabels() before the import pool starts, then only read: an immutable lowercased-name ->
+    // chosen-casing map, safe to share across the import threads without further synchronization.
+    private Map<String, String> canonicalLabel = Map.of();
 
     /** Imports with mentions enabled, no cross-project registry, and no Jira breadcrumb. */
     public Importer(GitHubClient github, ExportStore store, WorkDir work, String jiraBaseUrl) {
@@ -166,6 +174,7 @@ public class Importer {
         }
         if (statusUrl == null) {
             ImportPayload payload = transformer.transform(t);
+            payload.issue.labels.replaceAll(n -> canonicalLabel.getOrDefault(n.toLowerCase(Locale.ROOT), n));
             statusUrl = github.startImport(Json.MAPPER.writeValueAsString(payload));
             // Recorded before polling: a crash mid-poll re-polls this URL on restart, never resubmits the import.
             pendingLedger.record(t.key, statusUrl);
@@ -240,14 +249,42 @@ public class Importer {
     }
 
     /**
-     * Collects every label in one read of the export and creates them all up front, sequentially; see
-     * {@link Transformer#labels} for why every fixVersion becomes a label.
+     * Collects every label in one read of the export, picks one casing per case-insensitive name, and creates them all
+     * up front, sequentially; see {@link Transformer#labels} for why every fixVersion becomes a label.
      */
     private void createLabels() throws IOException, InterruptedException {
-        Set<String> labels = new LinkedHashSet<>();
+        Map<String, Integer> counts = new LinkedHashMap<>();
         for (String key : store.keys()) {
-            labels.addAll(Transformer.labels(store.load(key)));
+            for (String name : Transformer.labels(store.load(key))) counts.merge(name, 1, Integer::sum);
         }
-        for (String name : labels) github.createLabel(name, LabelColors.colorFor(name));
+        canonicalLabel = canonicalize(counts, github.listLabelNames());
+        Set<String> toCreate = new LinkedHashSet<>();
+        for (String name : counts.keySet()) toCreate.add(canonicalLabel.get(name.toLowerCase(Locale.ROOT)));
+        for (String name : toCreate) {
+            github.createLabel(name, LabelColors.colorFor(name));
+        }
+    }
+
+    /**
+     * Chooses one casing per case-insensitive label so creation and the issue payload reference an identical string:
+     * GitHub label names are unique case-insensitively yet the import API matches them case-sensitively. A casing
+     * already present in the repo always wins (a prior run created it and GitHub keeps that casing, so import must use
+     * it); otherwise the most-used export variant wins, ties broken lexically for determinism. Returns lowercased name
+     * -> chosen casing.
+     */
+    private static Map<String, String> canonicalize(Map<String, Integer> counts, List<String> existing) {
+        Map<String, String> best = new HashMap<>();
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            String name = e.getKey();
+            String lower = name.toLowerCase(Locale.ROOT);
+            String cur = best.get(lower);
+            if (cur == null
+                    || e.getValue() > counts.get(cur)
+                    || (e.getValue().equals(counts.get(cur)) && name.compareTo(cur) < 0)) {
+                best.put(lower, name);
+            }
+        }
+        for (String name : existing) best.put(name.toLowerCase(Locale.ROOT), name);
+        return best;
     }
 }

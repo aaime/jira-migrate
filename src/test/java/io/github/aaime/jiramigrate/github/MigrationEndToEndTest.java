@@ -152,6 +152,8 @@ public class MigrationEndToEndTest {
                         .withStatus(201)
                         .withBody("{\"browser_download_url\":\"" + base + "/dl/GEOS-1-shot.png\"}")));
 
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/labels"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
         wire.stubFor(post(urlPathEqualTo("/repos/o/r/labels"))
                 .willReturn(aResponse().withStatus(201).withBody("{}")));
 
