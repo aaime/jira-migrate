@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
+import io.github.aaime.jiramigrate.FileWrite;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -157,8 +158,7 @@ public class UserMap {
     public void save() {
         List<UserMapping> rows = new ArrayList<>(byAccount.values());
         try {
-            Files.createDirectories(file.getParent());
-            Files.write(file, YAML.writeValueAsBytes(rows));
+            FileWrite.replace(file, YAML.writeValueAsBytes(rows));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write " + file, e);
         }

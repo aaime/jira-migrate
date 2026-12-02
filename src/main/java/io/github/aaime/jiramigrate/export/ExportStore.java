@@ -5,6 +5,7 @@
 package io.github.aaime.jiramigrate.export;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.aaime.jiramigrate.FileWrite;
 import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.model.Ticket;
@@ -12,7 +13,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -37,12 +37,8 @@ public class ExportStore {
         if (t.key == null || t.key.isBlank()) {
             throw new IllegalArgumentException("Ticket without key");
         }
-        Path file = work.ticketFile(t.key);
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
-            Files.createDirectories(file.getParent());
-            Files.write(tmp, Json.MAPPER.writeValueAsBytes(t));
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            FileWrite.replace(work.ticketFile(t.key), Json.MAPPER.writeValueAsBytes(t));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write ticket " + t.key, e);
         }
@@ -53,11 +49,7 @@ public class ExportStore {
         try {
             Map<String, String> merged = loadAccounts();
             merged.putAll(accounts);
-            Path file = work.accountsFile();
-            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.createDirectories(file.getParent());
-            Files.write(tmp, Json.MAPPER.writeValueAsBytes(merged));
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            FileWrite.replace(work.accountsFile(), Json.MAPPER.writeValueAsBytes(merged));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write accounts", e);
         }

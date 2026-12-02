@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -57,11 +56,8 @@ public class Ledger {
     /** Records key -> value and flushes the whole ledger to disk atomically. */
     public synchronized void record(String key, String value) {
         entries.put(key, value);
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
-            Files.createDirectories(file.getParent());
-            Files.write(tmp, Json.MAPPER.writeValueAsBytes(entries));
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            FileWrite.replace(file, Json.MAPPER.writeValueAsBytes(entries));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write ledger " + file, e);
         }
