@@ -30,6 +30,30 @@ public class MarkupConverterTest {
         assertEquals("hello **world** and `code`", md);
     }
 
+    /** Jira joins "{{clip }}parameter ... {{bbox}}" into one code span, as in GEOS-12260. */
+    @Test
+    public void testBrokenCodeSpan() {
+        MarkupConverter c = new MarkupConverter(noop, noop, noop);
+        String md = c.toMarkdown("<p>a <tt>clip }}parameter, if the {{bbox</tt> is empty</p>");
+        assertEquals("a `clip` parameter, if the `bbox` is empty", md);
+    }
+
+    /** The text between the joined spans can hold markup, as in GEOS-11562. */
+    @Test
+    public void testBrokenCodeSpanWithMarkup() {
+        MarkupConverter c = new MarkupConverter(noop, noop, noop);
+        String md = c.toMarkdown("<p><tt>Content-Type: }}<b>application/json</b>{{;charset=UTF-8</tt></p>");
+        assertEquals("`Content-Type:` **application/json** `;charset=UTF-8`", md);
+    }
+
+    /** Braces in code that was not joined by Jira stay as they are. */
+    @Test
+    public void testCodeSpanKeepsBraces() {
+        MarkupConverter c = new MarkupConverter(noop, noop, noop);
+        String md = c.toMarkdown("<p><tt>{{name}}</tt> and <tt>{\"a\":{\"b\":1}}</tt></p>");
+        assertEquals("`{{name}}` and `{\"a\":{\"b\":1}}`", md);
+    }
+
     @Test
     public void testMentionResolvedToLogin() {
         UnaryOperator<String> mentions = Map.of("acc:1", "@octocat")::get;

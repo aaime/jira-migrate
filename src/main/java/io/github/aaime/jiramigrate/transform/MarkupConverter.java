@@ -30,6 +30,10 @@ public class MarkupConverter {
     private static final Pattern BROWSE_KEY = Pattern.compile("/browse/([A-Z]+-\\d+)");
     // Chrome Jira inlines next to real content: user avatars, issue-type/priority icons, emoticons.
     private static final Pattern CHROME_IMAGE = Pattern.compile("avatar|/icons/|/emoticons/");
+    private static final Pattern TT_SPAN = Pattern.compile("<tt>(.*?)</tt>", Pattern.DOTALL);
+    private static final Pattern JOINED_SPANS = Pattern.compile("\\}\\}.*\\{\\{", Pattern.DOTALL);
+    private static final Pattern CLOSE_BRACES = Pattern.compile("(\\s*)\\}\\}");
+    private static final Pattern OPEN_BRACES = Pattern.compile("\\{\\{(\\s*)");
 
     // Reusable and thread-safe once built; building it is the expensive part, so share one instance.
     private static final FlexmarkHtmlConverter CONVERTER =
@@ -56,13 +60,28 @@ public class MarkupConverter {
     /** Converts Jira HTML to GitHub-flavoured Markdown; empty string for null or blank input. */
     public String toMarkdown(String html) {
         if (html == null || html.isBlank()) return "";
-        Document doc = Jsoup.parseBodyFragment(html);
+        Document doc = Jsoup.parseBodyFragment(splitBrokenCodeSpans(html));
         doc.select("tt").forEach(e -> e.tagName("code")); // Jira uses <tt> for inline code
         rewriteMentions(doc);
         rewriteImages(doc);
         rewriteIssueLinks(doc);
         String rewritten = doc.body().html();
         return CONVERTER.convert(rewritten).trim();
+    }
+
+    /**
+     * Repairs the code spans Jira's old renderer joins. It sometimes ignores a closing "}}", for example one after a
+     * space, so "{{a }}b {{c}}" becomes one {@code <tt>} holding "a }}b {{c". A span holding "}}" and then "{{" is
+     * split at those braces, with the spaces next to them moved out of the code. Other spans keep their braces.
+     */
+    private static String splitBrokenCodeSpans(String html) {
+        return TT_SPAN.matcher(html).replaceAll(m -> Matcher.quoteReplacement(splitCodeSpan(m.group(1))));
+    }
+
+    private static String splitCodeSpan(String code) {
+        if (!JOINED_SPANS.matcher(code).find()) return "<tt>" + code + "</tt>";
+        String opened = OPEN_BRACES.matcher(code).replaceAll("$1<tt>");
+        return "<tt>" + CLOSE_BRACES.matcher(opened).replaceAll("</tt>$1") + "</tt>";
     }
 
     // Markdown special characters (Flexmark's escaping only covers text nodes it converts from HTML itself, not
