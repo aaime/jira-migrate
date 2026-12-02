@@ -4,6 +4,10 @@
  */
 package io.github.aaime.jiramigrate.export;
 
+import static java.nio.file.StandardOpenOption.CREATE;
+import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
+import static java.nio.file.StandardOpenOption.WRITE;
+
 import io.github.aaime.jiramigrate.HttpRetry;
 import java.io.IOException;
 import java.net.URI;
@@ -42,7 +46,9 @@ public class JiraDownloader {
                 .timeout(Duration.ofMinutes(2))
                 .GET();
         if (authHeader != null) b.header("Authorization", authHeader);
-        HttpResponse<Path> resp = retry.send(b.build(), HttpResponse.BodyHandlers.ofFile(dest));
+        // ofFile(dest) alone does not truncate, so a retry would keep the tail of a longer error page
+        HttpResponse<Path> resp =
+                retry.send(b.build(), HttpResponse.BodyHandlers.ofFile(dest, CREATE, WRITE, TRUNCATE_EXISTING));
         if (resp.statusCode() >= 400) {
             String body = errorBody(dest);
             Files.deleteIfExists(dest);
