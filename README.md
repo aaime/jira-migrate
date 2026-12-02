@@ -55,7 +55,9 @@ eyeballing conversions without touching GitHub.
 A `relink` command re-runs the relink pass on its own, without re-importing
 anything - use it to pick up references that could not resolve during
 `import` (typically a cross-project reference to a project that had not been
-migrated yet).
+migrated yet). It checks every migrated issue whose Jira ticket links another
+migrated ticket, and replaces both relink placeholders and Jira browse links
+left by an earlier run. The issue's own "Migrated from" Jira link stays.
 
 ## Cross-project references
 
@@ -243,7 +245,6 @@ work/
     attachments-map.json     attachment id -> hosted download URL
     pending-import.json      GEOS id -> submitted import status URL, until it settles
     migration-ledger.json    GEOS id -> created GitHub issue number
-    relink-pending.json      GEOS id -> tickets whose body/comments held a relink placeholder
     relink-done.json         GEOS id -> tickets fully resolved and patched (a remaining cross-project
                              reference to a not-yet-migrated project keeps a ticket out of this file)
     breadcrumb-done.json     GEOS id -> tickets whose original Jira issue got the migrated-to-GitHub comment

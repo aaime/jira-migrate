@@ -51,11 +51,6 @@ public class WorkDir {
         return root.resolve("ledger").resolve("pending-import.json");
     }
 
-    /** Tickets whose body or a comment referenced a not-yet-migrated issue at transform time. */
-    public Path relinkLedger() {
-        return root.resolve("ledger").resolve("relink-pending.json");
-    }
-
     /** Tickets already patched by the forward-reference relink pass, so a restart does not repeat the PATCH calls. */
     public Path relinkDoneLedger() {
         return root.resolve("ledger").resolve("relink-done.json");

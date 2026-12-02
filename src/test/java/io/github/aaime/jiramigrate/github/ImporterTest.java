@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.patch;
 import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -81,6 +82,13 @@ public class ImporterTest {
                 .willReturn(aResponse()
                         .withStatus(200)
                         .withBody("{\"status\":\"imported\",\"issue_url\":\"" + base + "/repos/o/r/issues/43\"}")));
+        // relink pass: GEOS-2 links a migrated ticket, so it is checked, and needs no change
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/43"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"body\":\"see [GEOS-1](https://github.com/o/r/issues/42)\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/43/comments"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
 
         GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
         newImporter(github, store, work, base).importAll();
@@ -93,6 +101,10 @@ public class ImporterTest {
         wire.verify(postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues"))
                 .withRequestBody(containing("GEOS-2:"))
                 .withRequestBody(containing("github.com/o/r/issues/42")));
+
+        // relink checked GEOS-2, whose link was already resolved at import, and left it unchanged
+        wire.verify(getRequestedFor(urlPathEqualTo("/repos/o/r/issues/43")));
+        wire.verify(0, patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/43")));
 
         // rerun: both already in ledger, no further import submissions
         newImporter(github, store, work, base).importAll();

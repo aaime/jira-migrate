@@ -7,6 +7,8 @@ package io.github.aaime.jiramigrate.github;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -88,6 +90,14 @@ public class MigrationEndToEndTest {
                 .uploadAll();
         assertEquals(base + "/dl/GEOS-1-shot.png", new Ledger(work.attachmentsLedger()).get("555"));
 
+        // relink pass: GEOS-2 links a migrated ticket, so it is checked, and needs no change
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/43"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody("{\"body\":\"see [GEOS-1](https://github.com/o/r/issues/42)\"}")));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/43/comments"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+
         // import: milestones/labels up front, then each issue in ascending GEOS-id order
         newImporter(github, store, work, base).importAll();
 
@@ -116,6 +126,10 @@ public class MigrationEndToEndTest {
         assertThat(body2, containsString("github.com/o/r/issues/42"));
         assertThat(body2, containsString("@janedoe"));
         assertThat(body2, containsString("Bob Smith"));
+
+        // relink checked GEOS-2, whose link was already resolved at import, and left it unchanged
+        wire.verify(getRequestedFor(urlPathEqualTo("/repos/o/r/issues/43")));
+        wire.verify(0, patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/43")));
 
         // rerun is idempotent: both already in the ledger, no further imports submitted
         newImporter(github, store, work, base).importAll();

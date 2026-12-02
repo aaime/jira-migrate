@@ -373,7 +373,6 @@ public class Main {
                             github,
                             store,
                             new Ledger(work.migrationLedger()),
-                            new Ledger(work.relinkLedger()),
                             new Ledger(work.relinkDoneLedger()),
                             registry,
                             requireEnv(spec, "JIRA_BASE_URL"))

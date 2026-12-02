@@ -54,7 +54,6 @@ public class Importer {
     private final ExportStore store;
     private final Ledger migrationLedger;
     private final Ledger pendingLedger;
-    private final Ledger relinkLedger;
     private final Ledger relinkDoneLedger;
     private final Ledger breadcrumbLedger;
     private final Transformer transformer;
@@ -104,7 +103,6 @@ public class Importer {
         this.store = store;
         this.migrationLedger = new Ledger(work.migrationLedger());
         this.pendingLedger = new Ledger(work.pendingImportLedger());
-        this.relinkLedger = new Ledger(work.relinkLedger());
         this.relinkDoneLedger = new Ledger(work.relinkDoneLedger());
         this.breadcrumbLedger = new Ledger(work.breadcrumbLedger());
         this.exportKeys = new HashSet<>(store.keys());
@@ -160,7 +158,7 @@ public class Importer {
     }
 
     private Relinker newRelinker() {
-        return new Relinker(github, store, migrationLedger, relinkLedger, relinkDoneLedger, registry, jiraBrowseBase);
+        return new Relinker(github, store, migrationLedger, relinkDoneLedger, registry, jiraBrowseBase);
     }
 
     private void importOne(Ticket t, boolean resuming) throws IOException, InterruptedException {
@@ -184,7 +182,6 @@ public class Importer {
 
     private void finishTicket(Ticket t, int issueNumber) throws IOException, InterruptedException {
         migrationLedger.record(t.key, String.valueOf(issueNumber));
-        if (hasForwardReference(t)) relinkLedger.record(t.key, "");
         postBreadcrumb(t.key, issueNumber);
     }
 
@@ -204,26 +201,6 @@ public class Importer {
             Thread.currentThread().interrupt();
             System.out.println("could not post breadcrumb comment on " + key + ": interrupted");
         }
-    }
-
-    /**
-     * True when {@code t} holds a placeholder for a ticket in this export not yet imported when it was transformed, so
-     * it rendered with the relink placeholder and needs the second pass.
-     */
-    private boolean hasForwardReference(Ticket t) {
-        if (referencesPlaceholder(t.description)) return true;
-        for (Ticket.Comment c : t.comments) {
-            if (referencesPlaceholder(c.body)) return true;
-        }
-        return false;
-    }
-
-    private boolean referencesPlaceholder(String html) {
-        for (String key : MarkupConverter.referencedKeys(html)) {
-            if (migrationLedger.done(key)) continue;
-            if (exportKeys.contains(key) || registry.knows(key)) return true;
-        }
-        return false;
     }
 
     /** Polls the import; if the status URL has expired since a prior run, finds the already-created issue by title. */
