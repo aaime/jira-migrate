@@ -59,6 +59,15 @@ migrated yet). It checks every migrated issue whose Jira ticket links another
 migrated ticket, and replaces both relink placeholders and Jira browse links
 left by an earlier run. The issue's own "Migrated from" Jira link stays.
 
+A `refresh GEOS-1234 GEOS-1235 ...` command converts the listed tickets again
+and updates the body and comments of their issues, for example after a fix in
+the conversion. Pass the same `--skip-mentions` and `--project-repo` options
+as the import: without them, names turn into @mentions and cross-project links
+go back to Jira. Refresh skips an issue whose title does not start with the
+ticket key, or whose number of comments differs from the export, so comments
+added on GitHub are never overwritten. Edits made on GitHub to the body or to
+an imported comment are overwritten.
+
 ## Cross-project references
 
 Jira tickets often cross-reference another project (e.g. a GeoServer ticket

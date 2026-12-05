@@ -356,8 +356,17 @@ public class GitHubClient {
 
     /** Current body of issue {@code number}, empty string if it has none. */
     public String getIssueBody(int number) throws IOException, InterruptedException {
-        return getJson(repoPath() + "/issues/" + number).path("body").asText("");
+        return getIssue(number).body();
     }
+
+    /** Current title and body of issue {@code number}; the body is an empty string if it has none. */
+    public IssueText getIssue(int number) throws IOException, InterruptedException {
+        JsonNode issue = getJson(repoPath() + "/issues/" + number);
+        return new IssueText(issue.path("title").asText(""), issue.path("body").asText(""));
+    }
+
+    /** Title and body of an issue, as GitHub stores them. */
+    public record IssueText(String title, String body) {}
 
     /** Replaces the body of issue {@code number}. */
     public void updateIssueBody(int number, String body) throws IOException, InterruptedException {

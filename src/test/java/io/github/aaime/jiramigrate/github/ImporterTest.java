@@ -16,13 +16,20 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import com.github.tomakehurst.wiremock.junit.WireMockRule;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import io.github.aaime.jiramigrate.Json;
 import io.github.aaime.jiramigrate.Ledger;
 import io.github.aaime.jiramigrate.WorkDir;
 import io.github.aaime.jiramigrate.export.ExportStore;
+import io.github.aaime.jiramigrate.github.GitHubClient.IssueComment;
 import io.github.aaime.jiramigrate.model.Ticket;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -411,6 +418,125 @@ public class ImporterTest {
 
         wire.verify(
                 postRequestedFor(urlPathEqualTo("/repos/o/r/import/issues")).withRequestBody(containing("\"sld\"")));
+    }
+
+    /** Refresh writes the current conversion, with links resolved, over an issue and comment imported earlier. */
+    @Test
+    public void testRefresh() throws Exception {
+        saveBrokenSpanTicket();
+        stubIssue("GEOS-1: first", "old body", List.of(new IssueComment(501, "old comment")));
+
+        refresher().refresh(List.of("GEOS-1"));
+
+        wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/42"))
+                .withRequestBody(containing("the `clip` parameter and `bbox`, see"))
+                .withRequestBody(containing("(https://github.com/other/geotools/issues/7)")));
+        wire.verify(patchRequestedFor(urlPathEqualTo("/repos/o/r/issues/comments/501"))
+                .withRequestBody(containing("`a` b`c`")));
+        assertTrue(new Ledger(work().relinkDoneLedger()).done("GEOS-1"));
+    }
+
+    /** A second refresh finds the text GitHub holds equal to the conversion and patches nothing. */
+    @Test
+    public void testRefreshUnchanged() throws Exception {
+        saveBrokenSpanTicket();
+        stubIssue("GEOS-1: first", "old body", List.of(new IssueComment(501, "old comment")));
+        refresher().refresh(List.of("GEOS-1"));
+        String body = patchedBody("/repos/o/r/issues/42");
+        String comment = patchedBody("/repos/o/r/issues/comments/501");
+        stubIssue("GEOS-1: first", body, List.of(new IssueComment(501, comment)));
+        wire.resetRequests();
+
+        refresher().refresh(List.of("GEOS-1"));
+
+        wire.verify(0, patchRequestedFor(urlPathMatching("/repos/o/r/issues/.*")));
+    }
+
+    /** A migration ledger pointing at an issue of another ticket, e.g. in another repo, leaves that issue alone. */
+    @Test
+    public void testRefreshSkipsOtherIssue() throws Exception {
+        saveBrokenSpanTicket();
+        stubIssue("GEOS-9: other", "old body", List.of(new IssueComment(501, "old comment")));
+
+        refresher().refresh(List.of("GEOS-1"));
+
+        wire.verify(0, patchRequestedFor(urlPathMatching("/repos/o/r/issues/.*")));
+    }
+
+    /** A comment added on GitHub after the import makes refresh leave the issue alone. */
+    @Test
+    public void testRefreshSkipsExtraComments() throws Exception {
+        saveBrokenSpanTicket();
+        stubIssue(
+                "GEOS-1: first",
+                "old body",
+                List.of(new IssueComment(501, "old comment"), new IssueComment(502, "added on GitHub")));
+
+        refresher().refresh(List.of("GEOS-1"));
+
+        wire.verify(0, patchRequestedFor(urlPathMatching("/repos/o/r/issues/.*")));
+    }
+
+    /** GEOS-1, migrated as issue 42, with a code span Jira joined and a link to GEOT-99, issue 7 in other/geotools. */
+    private void saveBrokenSpanTicket() throws Exception {
+        String base = base();
+        Ticket t = new Ticket();
+        t.key = "GEOS-1";
+        t.summary = "first";
+        t.description = "<p>the <tt>clip }}parameter and {{bbox</tt>, see <a href=\"" + base
+                + "/browse/GEOT-99\">GEOT-99</a></p>";
+        Ticket.Comment comment = new Ticket.Comment();
+        comment.body = "<p><tt>a }}b{{c</tt></p>";
+        t.comments.add(comment);
+        new ExportStore(work()).save(t);
+        new Ledger(work().migrationLedger()).record("GEOS-1", "42");
+        wire.stubFor(get(urlPathEqualTo("/search/issues"))
+                .withQueryParam("q", equalTo("repo:other/geotools in:title \"GEOT-99:\" type:issue"))
+                .willReturn(
+                        aResponse().withStatus(200).withBody("{\"items\":[{\"title\":\"GEOT-99: x\",\"number\":7}]}")));
+        wire.stubFor(patch(urlPathMatching("/repos/o/r/issues/(42|comments/\\d+)"))
+                .willReturn(aResponse().withStatus(200).withBody("{}")));
+    }
+
+    /** Answers GET for issue 42 and its comments, which are paged until an empty page. */
+    private void stubIssue(String title, String body, List<IssueComment> comments) throws Exception {
+        List<Map<String, Object>> commentsJson = new ArrayList<>();
+        for (IssueComment c : comments) commentsJson.add(Map.of("id", c.id(), "body", c.body()));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/42"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withBody(Json.MAPPER.writeValueAsString(Map.of("title", title, "body", body)))));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/42/comments"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse().withStatus(200).withBody(Json.MAPPER.writeValueAsString(commentsJson))));
+        wire.stubFor(get(urlPathEqualTo("/repos/o/r/issues/42/comments"))
+                .withQueryParam("page", equalTo("2"))
+                .willReturn(aResponse().withStatus(200).withBody("[]")));
+    }
+
+    private String patchedBody(String path) throws Exception {
+        List<LoggedRequest> patches = wire.findAll(patchRequestedFor(urlPathEqualTo(path)));
+        assertEquals(1, patches.size());
+        return Json.MAPPER
+                .readTree(patches.get(0).getBodyAsString())
+                .path("body")
+                .asText();
+    }
+
+    private Importer refresher() {
+        String base = base();
+        GitHubClient github = new GitHubClient("tok", "o", "r", base, base);
+        GitHubClient geotools = new GitHubClient("tok", "other", "geotools", base, base);
+        ProjectRegistry registry = new ProjectRegistry(Map.of("GEOT", geotools));
+        return new Importer(github, new ExportStore(work()), work(), base, false, registry);
+    }
+
+    private String base() {
+        return "http://localhost:" + wire.port();
+    }
+
+    private WorkDir work() {
+        return new WorkDir(Path.of(tmp.getRoot().getAbsolutePath()));
     }
 
     private void stubImport(String base, String key, int statusId, int issueId) {

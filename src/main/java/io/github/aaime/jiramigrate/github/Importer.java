@@ -18,6 +18,7 @@ import io.github.aaime.jiramigrate.transform.Transformer;
 import io.github.aaime.jiramigrate.usermap.UserMap;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -159,6 +160,56 @@ public class Importer {
 
     private Relinker newRelinker() {
         return new Relinker(github, store, migrationLedger, relinkDoneLedger, registry, jiraBrowseBase);
+    }
+
+    /**
+     * Converts each migrated ticket again, with its links resolved, and updates the issue body and the comments whose
+     * text changed. Comments are matched by position. A ticket is skipped when its issue title does not start with the
+     * ticket key, or when the issue has a different number of comments than the export. Other mention or project
+     * settings than the import's rewrite names and cross-project links.
+     */
+    public void refresh(Collection<String> keys) throws IOException, InterruptedException {
+        Relinker relinker = newRelinker();
+        int updated = 0;
+        for (String key : new LinkedHashSet<>(keys)) {
+            // checks: migrated, the ledger number is this ticket's issue, no comments added or removed
+            if (!migrationLedger.done(key)) {
+                System.out.println("skipping " + key + ": not migrated");
+                continue;
+            }
+            int number = Integer.parseInt(migrationLedger.get(key));
+            GitHubClient.IssueText issue = github.getIssue(number);
+            if (!issue.title().startsWith(key + ": ")) {
+                System.out.printf("skipping %s: issue #%d has title \"%s\"%n", key, number, issue.title());
+                continue;
+            }
+            ImportPayload payload = transformer.transform(store.load(key));
+            List<GitHubClient.IssueComment> comments = github.listIssueComments(number);
+            if (comments.size() != payload.comments.size()) {
+                System.out.printf(
+                        "skipping %s: issue #%d has %d comments, the export has %d%n",
+                        key, number, comments.size(), payload.comments.size());
+                continue;
+            }
+
+            // body and comments; PATCH only what changed
+            Relinker.RelinkResult body = relinker.relinkText(key, payload.issue.body);
+            boolean changed = !body.text().equals(issue.body());
+            if (changed) github.updateIssueBody(number, body.text());
+            boolean fullyResolved = body.fullyResolved();
+            for (int i = 0; i < comments.size(); i++) {
+                Relinker.RelinkResult comment = relinker.relinkText(key, payload.comments.get(i).body);
+                if (!comment.text().equals(comments.get(i).body())) {
+                    github.updateComment(comments.get(i).id(), comment.text());
+                    changed = true;
+                }
+                fullyResolved &= comment.fullyResolved();
+            }
+
+            if (changed) updated++;
+            if (fullyResolved) relinkDoneLedger.record(key, "");
+        }
+        System.out.println("refresh done: " + updated + " issues updated");
     }
 
     private void importOne(Ticket t, boolean resuming) throws IOException, InterruptedException {

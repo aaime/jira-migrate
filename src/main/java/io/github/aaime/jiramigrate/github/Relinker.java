@@ -109,13 +109,13 @@ public class Relinker {
         return exportKeys.contains(key) || registry.knows(key);
     }
 
-    private record RelinkResult(String text, boolean fullyResolved) {}
+    record RelinkResult(String text, boolean fullyResolved) {}
 
     /**
      * Replaces placeholders and Jira links to migrated tickets with their GitHub issue URL. The Jira link to the ticket
      * itself stays: it is the "Migrated from" footer.
      */
-    private RelinkResult relinkText(String ownKey, String text) throws IOException, InterruptedException {
+    RelinkResult relinkText(String ownKey, String text) throws IOException, InterruptedException {
         Matcher m = issueLink.matcher(text);
         StringBuilder out = new StringBuilder();
         boolean fullyResolved = true;

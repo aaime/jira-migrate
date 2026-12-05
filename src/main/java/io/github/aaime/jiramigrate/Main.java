@@ -49,6 +49,7 @@ import picocli.CommandLine.Spec;
             Main.UploadAttachments.class,
             Main.Import.class,
             Main.Relink.class,
+            Main.Refresh.class,
             Main.Preview.class
         })
 public class Main {
@@ -377,6 +378,42 @@ public class Main {
                             registry,
                             requireEnv(spec, "JIRA_BASE_URL"))
                     .relinkAll();
+            return 0;
+        }
+    }
+
+    @Command(
+            name = "refresh",
+            description = "convert migrated tickets again and update their GitHub issue and comments (e.g. after a "
+                    + "conversion fix)")
+    static class Refresh implements Callable<Integer> {
+        @Spec
+        CommandSpec spec;
+
+        @Parameters(paramLabel = "<ticket-key>", arity = "1..*", description = "ticket keys, e.g. GEOS-1234")
+        List<String> keys;
+
+        @Option(names = "--skip-mentions", description = "use plain display names, as the import did")
+        boolean skipMentions;
+
+        @Option(
+                names = "--project-repo",
+                paramLabel = "<PREFIX>=<owner/repo>",
+                description = "another Jira project's GitHub repo, for cross-project references (e.g. "
+                        + "GEOT=owner/geotools); repeatable")
+        List<String> projectRepos = List.of();
+
+        @Override
+        public Integer call() throws Exception {
+            WorkDir work = workDir();
+            validate(spec, () -> checkExported(work));
+            validate(spec, () -> keys.forEach(k -> checkTicketExists(work, k)));
+            String token = requireEnv(spec, "GITHUB_TOKEN");
+            GitHubClient github =
+                    new GitHubClient(token, requireEnv(spec, "GITHUB_OWNER"), requireEnv(spec, "GITHUB_REPO"));
+            ProjectRegistry registry = buildProjectRegistry(spec, token, projectRepos);
+            new Importer(github, new ExportStore(work), work, requireEnv(spec, "JIRA_BASE_URL"), skipMentions, registry)
+                    .refresh(keys);
             return 0;
         }
     }
